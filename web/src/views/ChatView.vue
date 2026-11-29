@@ -45,7 +45,9 @@
             <n-icon :component="SearchOutline" :size="14" />
           </template>
         </n-input>
-        <!-- 更多操作（归档视图 / 批量管理收进下拉，避免头部拥挤） -->
+        <!-- 更多操作（归档视图 / 批量管理收进下拉，避免头部拥挤）。
+             移动端同样可见：先展开会话抽屉才够得着（sidebar-header 的 v-show 控制），
+             归档 / 批量 / 分组展开折叠这些低频操作在手机上也需要入口。 -->
         <n-dropdown
           trigger="click"
           placement="bottom-end"
@@ -53,7 +55,6 @@
           @select="onSidebarToolSelect"
         >
           <n-button
-            v-show="!isMobile"
             quaternary
             size="small"
             class="sidebar-tool-btn"
