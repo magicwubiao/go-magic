@@ -2690,22 +2690,42 @@ function toggleBatchMode(): void {
 
 // 头部"更多操作"下拉：把归档视图 / 批量管理收进菜单，避免侧栏头部拥挤。
 // 激活态靠触发按钮的绿色高亮表达，菜单项保持纯文字，避免占位符引起对齐问题。
-const sidebarToolOptions = computed(() => [
-  {
-    label: t('chat.archivedView'),
-    key: 'archived',
-    icon: () => h(NIcon, null, { default: () => h(ArchiveOutline) }),
-  },
-  {
-    label: t('chat.batchMode'),
-    key: 'batch',
-    icon: () => h(NIcon, null, { default: () => h(CheckboxOutline) }),
-  },
-])
+// 分组的"全部展开 / 全部折叠"也收在这里：只在分组视图可见（且非搜索态）时出现。
+const sidebarToolOptions = computed(() => {
+  const opts: DropdownOption[] = [
+    {
+      label: t('chat.archivedView'),
+      key: 'archived',
+      icon: () => h(NIcon, null, { default: () => h(ArchiveOutline) }),
+    },
+    {
+      label: t('chat.batchMode'),
+      key: 'batch',
+      icon: () => h(NIcon, null, { default: () => h(CheckboxOutline) }),
+    },
+  ]
+  if (showGroupHeaders.value && !isSearching.value) {
+    opts.push({ type: 'divider', key: 'group-divider' })
+    opts.push({
+      label: t('chat.expandAllGroups'),
+      key: 'expandAllGroups',
+      disabled: !anyGroupCollapsed.value,
+      icon: () => h(NIcon, null, { default: () => h(ChevronDownOutline) }),
+    })
+    opts.push({
+      label: t('chat.collapseAllGroups'),
+      key: 'collapseAllGroups',
+      icon: () => h(NIcon, null, { default: () => h(ChevronForwardOutline) }),
+    })
+  }
+  return opts
+})
 
 function onSidebarToolSelect(key: string): void {
   if (key === 'archived') toggleArchivedView()
   else if (key === 'batch') toggleBatchMode()
+  else if (key === 'expandAllGroups') expandAllGroups()
+  else if (key === 'collapseAllGroups') collapseAllGroups()
 }
 
 function toggleSelectSession(id: string): void {
@@ -2963,6 +2983,32 @@ function toggleGroup(key: string): void {
 function groupLimit(key: string): number {
   return groupPageCount.value[key] ?? GROUP_PAGE_SIZE
 }
+
+// ===== 全部展开 / 全部折叠 =====
+// 与单个 toggleGroup 语义保持一致：折叠视为"收起这一组"，同时把分页进度收回默认页；
+// 展开所有只展开分组头，各组内仍从默认页起步（要更多再点"加载更多"），
+// 避免一次展开把几百条会话整片铺回侧栏。
+function expandAllGroups(): void {
+  const next = { ...collapsedGroups.value }
+  for (const g of sessionGroups.value) delete next[g.key]
+  collapsedGroups.value = next
+}
+
+function collapseAllGroups(): void {
+  const next = { ...collapsedGroups.value }
+  const pages = { ...groupPageCount.value }
+  for (const g of sessionGroups.value) {
+    next[g.key] = true
+    delete pages[g.key]
+  }
+  collapsedGroups.value = next
+  groupPageCount.value = pages
+}
+
+// 侧栏当前是否至少有一个分组处于折叠状态：用来给"全部展开"按钮一个无操作可做时的禁用态
+const anyGroupCollapsed = computed(() =>
+  showGroupHeaders.value && sessionGroups.value.some(g => isGroupCollapsed(g.key))
+)
 
 function showMoreInGroup(key: string): void {
   groupPageCount.value = { ...groupPageCount.value, [key]: groupLimit(key) + GROUP_PAGE_SIZE }

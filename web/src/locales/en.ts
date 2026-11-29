@@ -252,6 +252,8 @@ export default {
     noSessions: 'No sessions yet',
     groupNoWorkDir: 'Default',
     loadMoreSessions: 'Load more ({count})',
+    expandAllGroups: 'Expand all groups',
+    collapseAllGroups: 'Collapse all groups',
     searchPlaceholder: 'Search sessions…',
     searchNoResults: 'No matching sessions',
     searchResults: 'Search results ({count})',

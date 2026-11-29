@@ -254,6 +254,8 @@ export default {
     noSessions: '暂无会话',
     groupNoWorkDir: '默认',
     loadMoreSessions: '加载更多（{count}）',
+    expandAllGroups: '展开所有分组',
+    collapseAllGroups: '折叠所有分组',
     searchPlaceholder: '搜索会话…',
     searchNoResults: '无匹配会话',
     searchResults: '搜索结果 ({count})',
