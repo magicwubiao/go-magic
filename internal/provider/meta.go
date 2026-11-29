@@ -5,8 +5,9 @@ import "github.com/magicwubiao/go-magic/pkg/catalog"
 // MetaProvider implements the Meta Model API (Muse Spark) using OpenAI-compatible format.
 // API docs: https://ai.developer.meta.com/docs/overview
 // Endpoint: https://api.meta.ai/v1/chat/completions (Bearer auth, MODEL_API_KEY)
-// Models: muse-spark-1.3, muse-spark-1.2, muse-spark-1.1 (1M context; multimodal reasoning,
+// Models: muse-wonder, muse-spark-1.3, muse-ember-1.0 (1M context; multimodal reasoning,
 // parallel tool calling, streamed tool-call arguments, reasoning carried across turns).
+// The authoritative model list lives in pkg/catalog — this is descriptive only.
 type MetaProvider struct {
 	*OpenAICompatibleProvider
 }

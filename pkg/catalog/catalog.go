@@ -75,7 +75,8 @@ var catalog = []Provider{
 			// 2026-09-10 发布：V4.1-Flash（552B MoE，官方模型名 deepseek-flash），
 			// 原生多模态视觉理解；V4-Flash 已下线，旧名临时路由到 V4.1-Flash。
 			// 2026-10-17 起官方在 deepseek-flash 名下滚动更新（V4.1-Flash-1017，
-			// MIT 开源权重）：端到端完整项目能力增强，API 模型名不变。
+			// MIT 开源权重）：端到端完整项目能力增强，API 模型名不变；11-13 线上
+			// 正式切换至 1017 版。V4.1-Pro 尚无发布日期，不登记。
 			{ID: "deepseek-flash", Name: "DeepSeek V4.1 Flash", Description: "Latest workhorse (1017 update), native vision", ContextLen: 1000000, Vision: b(true)},
 			// V4-Pro 官方宣布 9-14 后继续提供服务（应用户需求延长）。
 			{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", Description: "Previous-gen flagship reasoning", ContextLen: 1000000, Vision: b(false)},
@@ -85,34 +86,38 @@ var catalog = []Provider{
 	},
 	{
 		Name: "openai", DisplayName: "OpenAI",
-		Description:  "GPT-6 / 6.1 series (Oct 2026)",
+		Description:  "GPT-6.2 series (Nov 2026)",
 		BaseURL:      "https://api.openai.com/v1",
 		NeedsAPIKey:  true,
-		DefaultModel: "gpt-6.1-sol",
+		DefaultModel: "gpt-6.2-sol",
 		Group:        "recommended",
 		Models: []Model{
-			// 2026-09-29：GPT-6 Sol 的升级版，官方称"近 Astra 能力、约五分之一价格"。
-			{ID: "gpt-6.1-sol", Name: "GPT-6.1 Sol", Description: "Upgraded Sol, near-flagship capability", ContextLen: 1050000, Vision: b(true)},
-			// 2026-10-26 发布：GPT-6.1 Terra 系列（$1/$5，1M 上下文），
-			// 取代 GPT-5.6 世代中端档位，API 价格再降一半。
-			{ID: "gpt-6.1-terra-pro", Name: "GPT-6.1 Terra Pro", Description: "Newest 6.1 tier, higher capability", ContextLen: 1050000, Vision: b(true)},
-			{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra", Description: "Newest 6.1 tier, balanced price", ContextLen: 1050000, Vision: b(true)},
-			{ID: "gpt-6-astra", Name: "GPT-6 Astra", Description: "Most capable flagship", ContextLen: 1050000, Vision: b(true)},
-			{ID: "gpt-6-sol", Name: "GPT-6 Sol", Description: "Previous-gen balanced (superseded by 6.1 Sol)", ContextLen: 1050000, Vision: b(true)},
+			// 2026-11-17 发布并首日 GA：GPT-6.2 世代。Astra 为新旗舰（$8/$40，
+			// 较 GPT-6 Astra 降价 20%），Sol 为官方 balance pick（$2/$10）；
+			// 两者均 1,050,000 上下文 / 128K 输出，API 与 ChatGPT Work 均可用。
+			// 按"最新主力、非最贵旗舰"准则，默认取 Sol。
+			{ID: "gpt-6.2-astra", Name: "GPT-6.2 Astra", Description: "New flagship, most capable", ContextLen: 1050000, Vision: b(true)},
+			{ID: "gpt-6.2-sol", Name: "GPT-6.2 Sol", Description: "Latest balance pick, 1M context", ContextLen: 1050000, Vision: b(true)},
+			// 2026-10-26 发布的 Terra 档（$1/$5，1M 上下文）仍在服务，主打电脑操作。
+			{ID: "gpt-6.1-terra", Name: "GPT-6.1 Terra", Description: "Computer-use tier, 1M context", ContextLen: 1050000, Vision: b(true)},
+			// 最低成本档，仍服务。
 			{ID: "gpt-6-luna", Name: "GPT-6 Luna", Description: "Fastest and cheapest", ContextLen: 1050000, Vision: b(true)},
 		},
 	},
 	{
 		Name: "anthropic", DisplayName: "Anthropic",
-		Description:  "Claude 5.5 / Fable 5.1 — strong reasoning",
+		Description:  "Claude Fable 5.2 / Opus 5.5 — strong reasoning",
 		BaseURL:      "https://api.anthropic.com",
 		NeedsAPIKey:  true,
 		DefaultModel: "claude-opus-5-5",
 		Group:        "recommended",
 		Models: []Model{
+			// 2026-11-09 发布并首日 GA：Fable 5.2 为 Mythos 级旗舰，$8/$40、
+			// 1M 上下文，面向所有客户开放。更 gated 的 Mythos 5.2 仅对通过
+			// 验证的组织开放，不进目录；默认仍取日常主力 Opus 5.5。
+			{ID: "claude-fable-5-2", Name: "Claude Fable 5.2", Description: "New flagship, Mythos-class reasoning", ContextLen: 1000000, Vision: b(true)},
 			// 2026-09-22 发布：长时间运行的智能体编码与知识工作。
-			{ID: "claude-opus-5-5", Name: "Claude Opus 5.5", Description: "Latest flagship, adaptive thinking", ContextLen: 1000000, Vision: b(true)},
-			{ID: "claude-fable-5-1", Name: "Claude Fable 5.1", Description: "Fable-class reasoning flagship", ContextLen: 1000000, Vision: b(true)},
+			{ID: "claude-opus-5-5", Name: "Claude Opus 5.5", Description: "Daily-driver flagship, adaptive thinking", ContextLen: 1000000, Vision: b(true)},
 			// 2026-09-28 发布：多数工作的主力档（免费版 claude.ai 也可用）。
 			{ID: "claude-sonnet-5-5", Name: "Claude Sonnet 5.5", Description: "Latest balanced tier", ContextLen: 1000000, Vision: b(true)},
 			// 2026-10-07 发布：$0.10/$0.50，比 Haiku 4.5 便宜 75%，面向高并发
@@ -122,19 +127,21 @@ var catalog = []Provider{
 	},
 	{
 		Name: "dashscope", DisplayName: "DashScope (Qwen)",
-		Description:  "Alibaba Cloud Qwen model series",
+		Description:  "Alibaba Cloud Qwen 4 / 3.8 model series",
 		BaseURL:      "https://dashscope.aliyuncs.com/compatible-mode/v1",
 		NeedsAPIKey:  true,
 		NeedsBaseURL: true,
-		DefaultModel: "qwen3.8-flash",
+		DefaultModel: "qwen4-max",
 		Group:        "china",
 		Models: []Model{
-			// 2026-09：Qwen3.8 系列（2.4T MoE，原生视觉，1M 上下文）。
-			{ID: "qwen3.8-max", Name: "Qwen 3.8 Max", Description: "Flagship (snapshot 0902)", ContextLen: 1000000, Vision: b(true)},
-			{ID: "qwen3.8-flash", Name: "Qwen 3.8 Flash", Description: "Latest multimodal workhorse", ContextLen: 1000000, Vision: b(true)},
+			// 2026-11-16 GA：Qwen4-Max（2.4T/71B 稀疏 MoE，原生视觉，1M 上下文），
+			// 首款 Qwen4 模型；无开源权重，中小尺寸 Qwen4 后续陆续开源。
+			// qwen4-max-preview 为 Token Plan 专属预览，不进目录。
+			{ID: "qwen4-max", Name: "Qwen 4 Max", Description: "New flagship, native vision, 1M context", ContextLen: 1000000, Vision: b(true)},
+			// 2026-09：Qwen3.8 系列（2.4T MoE，原生视觉，1M 上下文），Qwen4 上市前旗舰。
+			{ID: "qwen3.8-max", Name: "Qwen 3.8 Max", Description: "Previous flagship (snapshot 0902)", ContextLen: 1000000, Vision: b(true)},
+			{ID: "qwen3.8-flash", Name: "Qwen 3.8 Flash", Description: "Multimodal workhorse", ContextLen: 1000000, Vision: b(true)},
 			{ID: "qwen3.8-omni-flash", Name: "Qwen 3.8 Omni Flash", Description: "Omni-modal (audio and video)", ContextLen: 1000000, Vision: b(true)},
-			{ID: "qwen3.7-plus", Name: "Qwen 3.7 Plus"},
-			{ID: "qwen3.7-flash", Name: "Qwen 3.7 Flash"},
 		},
 	},
 	{
@@ -151,8 +158,6 @@ var catalog = []Provider{
 			// 2026-10-19 发布：M3.1 Flash（$0.15/$0.60），Agentic/编程/
 			// Computer Use 代际提升，推理提速近 3 倍，开源权重已上 HuggingFace。
 			{ID: "MiniMax-M3.1-Flash", Name: "MiniMax M3.1 Flash", Description: "Latest low-cost agentic model", ContextLen: 1000000},
-			{ID: "MiniMax-M2.7", Name: "MiniMax M2.7", Description: "Enhanced coding"},
-			{ID: "MiniMax-M2.5", Name: "MiniMax M2.5", Description: "Advanced reasoning"},
 		},
 	},
 	{
@@ -177,20 +182,20 @@ var catalog = []Provider{
 		BaseURL:      "https://openrouter.ai/api/v1",
 		NeedsAPIKey:  true,
 		NeedsBaseURL: true,
-		DefaultModel: "openai/gpt-6.1-sol",
+		DefaultModel: "openai/gpt-6.2-sol",
 		Note:         "Full model list: https://openrouter.ai/models",
 		Group:        "aggregator",
 		Models: []Model{
-			{ID: "openai/gpt-6.1-sol", Name: "GPT-6.1 Sol", Description: "Upgraded Sol (same as the openai default)"},
-			{ID: "openai/gpt-6.1-terra", Name: "GPT-6.1 Terra"},
-			{ID: "openai/gpt-6-sol", Name: "GPT-6 Sol"},
-			{ID: "openai/gpt-5.6", Name: "GPT-5.6 Sol"},
+			{ID: "openai/gpt-6.2-sol", Name: "GPT-6.2 Sol", Description: "Balance pick (same as the openai default)"},
+			{ID: "openai/gpt-6.2-astra", Name: "GPT-6.2 Astra"},
+			{ID: "anthropic/claude-fable-5-2", Name: "Claude Fable 5.2"},
 			{ID: "anthropic/claude-opus-5-5", Name: "Claude Opus 5.5"},
 			{ID: "anthropic/claude-sonnet-5-5", Name: "Claude Sonnet 5.5"},
-			{ID: "google/gemini-4-argon", Name: "Gemini 4 Argon"},
-			{ID: "google/gemini-3.8-flash", Name: "Gemini 3.8 Flash"},
+			{ID: "google/gemini-4-carbon", Name: "Gemini 4 Carbon"},
+			{ID: "google/gemini-4-hydrogen", Name: "Gemini 4 Hydrogen"},
 			{ID: "deepseek/deepseek-flash", Name: "DeepSeek V4.1 Flash"},
 			{ID: "moonshotai/kimi-k3.1-pro", Name: "Kimi K3.1 Pro"},
+			{ID: "tencent/hy4-flash", Name: "Hunyuan Hy4 Flash"},
 		},
 	},
 	{
@@ -215,28 +220,30 @@ var catalog = []Provider{
 		Group:        "china",
 		Models: []Model{
 			// GLM-5.3（2026-08）：753B/40B，1M 上下文，纯文本输入。
+			// 截至 2026-11 仍在售、为当前旗舰；GLM-5.5 仅有传闻，不登记。
 			{ID: "glm-5.3", Name: "GLM-5.3", Description: "Latest flagship, agentic coding", ContextLen: 1000000, Vision: b(false)},
 			// GLM-5.3-Flash：320B/18B，GLM-5 系列首个原生多模态成员。
 			{ID: "glm-5.3-flash", Name: "GLM-5.3 Flash", Description: "Native multimodal", ContextLen: 1000000, Vision: b(true)},
-			{ID: "glm-5.2", Name: "GLM-5.2", Description: "1M context", ContextLen: 1000000, Vision: b(false)},
 		},
 	},
 	{
 		Name: "gemini", DisplayName: "Google Gemini",
-		Description:  "Google Gemini model series",
+		Description:  "Google Gemini 4 series",
 		BaseURL:      "https://generativelanguage.googleapis.com/v1beta",
 		NeedsAPIKey:  true,
 		NeedsBaseURL: true,
-		DefaultModel: "gemini-4-argon",
+		DefaultModel: "gemini-4-carbon",
 		Group:        "other",
 		Models: []Model{
-			// 2026-10-13 发布并 GA：Gemini 4 Argon，迄今最强 Gemini（1M 上下文，
-			// 引导价 $2/$10 至 11-30，之后 $4/$20）。同月预告的 Gemini 4 Carbon
-			// 首批面向网络防御者，未开放公网 API，暂不登记。
-			{ID: "gemini-4-argon", Name: "Gemini 4 Argon", Description: "Latest flagship, most capable Gemini", ContextLen: 1000000, Vision: b(true)},
-			{ID: "gemini-3.8-flash", Name: "Gemini 3.8 Flash", Description: "Cost-effective workhorse", ContextLen: 1000000, Vision: b(true)},
-			{ID: "gemini-3.7-flash", Name: "Gemini 3.7 Flash", Description: "Cost-effective", ContextLen: 1000000, Vision: b(true)},
-			{ID: "gemini-3.6-flash", Name: "Gemini 3.6 Flash"},
+			// 2026-10-28 宣布、11-10 Stable GA：Gemini 4 Carbon，Google 最强模型
+			// （1,048,576 统一上下文；引导价 $2/$10 至 11-30，之后 $4/$20）。
+			{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", Description: "New flagship, most capable Gemini", ContextLen: 1000000, Vision: b(true)},
+			// 2026-10-13 GA：Gemini 4 Argon，Carbon 之下仍服务的高效前沿推理档。
+			{ID: "gemini-4-argon", Name: "Gemini 4 Argon", Description: "Efficient frontier flagship", ContextLen: 1000000, Vision: b(true)},
+			// 2026-11-12 发布：Hydrogen 接管 Flash 快档（含免费层），取代 3.8 Flash。
+			{ID: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Description: "Newest fast Flash tier", ContextLen: 1000000, Vision: b(true)},
+			// 2026-11-18 发布：Neon，由 Carbon 适配的付费低价推理档。
+			{ID: "gemini-4-neon", Name: "Gemini 4 Neon", Description: "Lower-cost reasoning tier", ContextLen: 1000000, Vision: b(true)},
 		},
 	},
 	{
@@ -268,7 +275,7 @@ var catalog = []Provider{
 			{ID: "deepseek-ai/DeepSeek-V4-Pro", Name: "DeepSeek V4 Pro", Description: "Previous-gen flagship reasoning"},
 			{ID: "meta-llama/Llama-4-Maverick-17B-128E-Instruct", Name: "Llama 4 Maverick"},
 			{ID: "Qwen/Qwen3.8-2.4T-A95B", Name: "Qwen 3.8 Max (open weights)"},
-			{ID: "moonshotai/Kimi-K3", Name: "Kimi K3"},
+			{ID: "moonshotai/Kimi-K3.1-Pro", Name: "Kimi K3.1 Pro"},
 		},
 	},
 	{
@@ -280,14 +287,11 @@ var catalog = []Provider{
 		DefaultModel: "mistral-large-4",
 		Group:        "other",
 		Models: []Model{
-			// 2026-10-06：Large 4 公开预览（1.05T/49B MoE，原生多模态，1M 上下文）；
-			// 权重已于 2026-10-29 以 Mistral Ecosystem Open-Weight License 发布。
+			// 2026-10-06 公开预览、11-05 GA：Large 4（1.05T/49B MoE，原生多模态，
+			// 1M 上下文）；权重 2026-10-29 以 Mistral Ecosystem Open-Weight License 发布。
+			// Medium 3.5 与 Large 3 已于 2026-10-31 弃用，新集成一律指向 Large 4。
 			{ID: "mistral-large-4", Name: "Mistral Large 4", Description: "Flagship, 1M context", ContextLen: 1000000},
-			// Mistral Large 确认为纯文本模型（官方文档，2026-09）；窗口按官方 256K
-			// （旧值 128000 与 Large 3 的官方口径不符）。
-			{ID: "mistral-large-latest", Name: "Mistral Large 3", Description: "GA alias, always points to the latest GA flagship (text only)", ContextLen: 256000, Vision: b(false)},
 			{ID: "pixtral-large-latest", Name: "Pixtral Large", Description: "Multimodal", Vision: b(true)},
-			{ID: "mistral-medium-3-5", Name: "Mistral Medium 3.5"},
 			{ID: "mistral-small-2603", Name: "Mistral Small 4", Description: "Fast", ContextLen: 256000},
 			{ID: "magistral-medium-latest", Name: "Magistral Medium", Description: "Reasoning"},
 			{ID: "codestral-latest", Name: "Codestral", Description: "Code", ContextLen: 256000},
@@ -336,21 +340,24 @@ var catalog = []Provider{
 			// 2026-09-16：2.1 Pro 更新至 0915 版，多模态 Coding（看图写代码）。
 			{ID: "doubao-seed-2.1-pro", Name: "Doubao Seed 2.1 Pro", Description: "Flagship, multimodal coding", Vision: b(true)},
 			{ID: "doubao-seed-2.1-turbo", Name: "Doubao Seed 2.1 Turbo", Description: "Balanced"},
-			{ID: "doubao-seed-2.0-lite", Name: "Doubao Seed 2.0 Lite", Description: "Omni-modal"},
-			{ID: "doubao-seed-2.0-mini", Name: "Doubao Seed 2.0 Mini"},
-			// Evolving 与 2.1 Pro 同步更新至 0915 版，无需换接入节点。
+			// 2026-11-12 / 11-16 两次更新：强化 Agent 复杂任务规划、工具调用与事实一致性，
+			// 时延与单次成本同步下降，接入节点与版本自动生效，无需换 ID。
 			{ID: "doubao-seed-evolving", Name: "Doubao Seed Evolving", Description: "Always points to the newest agent model", Vision: b(true)},
 		},
 	},
 	{
 		Name: "wenxin", DisplayName: "Wenxin (ERNIE)",
-		Description:  "Baidu ERNIE model series",
+		Description:  "Baidu ERNIE 5.x model series",
 		BaseURL:      "https://aip.baidubce.com/rpc/2.0/ai_custom/v1",
 		NeedsAPIKey:  true,
 		NeedsBaseURL: true, // BaseURL 字段复用为 secretKey
 		DefaultModel: "ernie-5.1",
 		Group:        "china",
 		Models: []Model{
+			// 2026-11-11：ERNIE 5.5 Flash Preview（280B/14B MoE，1M 上下文，纯文本），
+			// 基于 5.5 Flash Base 的首个后训练中间版本，千帆已上线；权重承诺开源。
+			// 官方称仍为中间版、后续正式版会改进，默认仍取稳定的 5.1。
+			{ID: "ernie-5.5-flash-preview", Name: "ERNIE 5.5 Flash Preview", Description: "Newest fast text model, 1M context", ContextLen: 1000000, Vision: b(false)},
 			{ID: "ernie-5.1", Name: "ERNIE 5.1", Description: "Latest text flagship, cost-effective"},
 			// ERNIE 5.0：原生统一多模态（文本/图像/音频/视频）。
 			{ID: "ernie-5.0", Name: "ERNIE 5.0", Description: "Native omni-modal", Vision: b(true)},
@@ -365,11 +372,10 @@ var catalog = []Provider{
 		Group:        "china",
 		Models: []Model{
 			// 2026-10-23 发布：K3.1 Pro（2.8T MoE / 104B 活跃，1M 上下文），
-			// 代码 / 3D / 金融研究 / 长程 Agent 显著提升，完整权重官方承诺
-			// 11-04 前开源。Highspeed 为 2-3 倍出速的服务档（单价约 2 倍）。
+			// 代码 / 3D / 金融研究 / 长程 Agent 显著提升，完整权重 2026-11-05 开源。
+			// Highspeed 为 2-3 倍出速的服务档（单价约 2 倍）。
 			{ID: "kimi-k3.1-pro", Name: "Kimi K3.1 Pro", Description: "Latest flagship, agent and coding", ContextLen: 1000000, Vision: b(true)},
 			{ID: "kimi-k3.1-pro-highspeed", Name: "Kimi K3.1 Pro Highspeed", Description: "Latest flagship, 2-3x faster serving tier", ContextLen: 1000000, Vision: b(true)},
-			{ID: "kimi-k3", Name: "Kimi K3", Description: "Previous flagship, 2.8T MoE, native vision", ContextLen: 1000000, Vision: b(true)},
 		},
 	},
 	{
@@ -397,9 +403,12 @@ var catalog = []Provider{
 		DefaultModel: "hy4-preview",
 		Group:        "china",
 		Models: []Model{
-			// Hy4 preview（2026-08-28）：770B/49B 紧凑旗舰，1M 上下文。
-			{ID: "hy4-preview", Name: "Hunyuan Hy4 Preview", Description: "Latest flagship, 1M context", ContextLen: 1000000},
-			{ID: "hy3", Name: "Tencent Hy3", Description: "MoE agent model"},
+			// Hy4（2026-08-28 preview、11-04 正式版）：770B/49B 紧凑旗舰，1M 上下文，
+			// 新增视觉理解与 Computer Use。官方 API ID 仍为 hy4-preview。
+			{ID: "hy4-preview", Name: "Hunyuan Hy4", Description: "Flagship, vision + computer use, 1M context", ContextLen: 1000000},
+			// 2026-11-16 上线：Hy4 Flash（¥0.5/¥2 每百万 token，缓存 ¥0.02），
+			// 多模态、1M 上下文，面向高频生产力场景；OpenRouter 为 tencent/hy4-flash。
+			{ID: "hy4-flash", Name: "Hunyuan Hy4 Flash", Description: "Newest low-cost multimodal tier, 1M context", ContextLen: 1000000, Vision: b(true)},
 		},
 	},
 	{
@@ -433,9 +442,10 @@ var catalog = []Provider{
 			{ID: "muse-wonder", Name: "Muse Wonder", Description: "Preview flagship for long-running agents and coding", ContextLen: 1048576},
 			// 2026-10-15 开源：Muse Spark Open（816B/42B MoE，Muse Model License）。
 			{ID: "muse-spark-open", Name: "Muse Spark Open", Description: "Open-weights 816B MoE", ContextLen: 1048576, Vision: b(true)},
+			// Meta 文档仍推荐新工作从 Spark 1.3 起步（1.2/1.1 已被取代）。
 			{ID: "muse-spark-1.3", Name: "Muse Spark 1.3", Description: "Flagship multimodal reasoning model", ContextLen: 1048576, Vision: b(true)},
-			{ID: "muse-spark-1.2", Name: "Muse Spark 1.2", Description: "Multimodal reasoning model", ContextLen: 1048576, Vision: b(true)},
-			{ID: "muse-spark-1.1", Name: "Muse Spark 1.1", Description: "Debut reasoning model", ContextLen: 1048576, Vision: b(true)},
+			// 2026-11-09 发布：Muse Ember，Muse 系列最小、最省的新低成本档。
+			{ID: "muse-ember-1.0", Name: "Muse Ember", Description: "Newest low-cost tier", ContextLen: 1048576},
 		},
 	},
 	{
