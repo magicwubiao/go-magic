@@ -1819,6 +1819,23 @@ function followBottom() {
   })
 }
 
+// 思考块/工具卡片的展开是 n-collapse-transition 的 CSS 高度过渡，不经过任何
+// 数据 watch——内容把滚动条顶出来时 followBottom 不会被触发，表现为"滚轴出来了
+// 页面却没到底"。用 ResizeObserver 观察滚动区每个直接子元素的高度：任一变高且
+// 用户仍贴底就补一次贴底跟随（followBottom 内部有 rAF 合并 + 程序滚动豁免，
+// 高频回调不会抖、也不会被误判成用户上滚）。
+let contentRO: ResizeObserver | null = null
+function bindContentRO() {
+  const el = messagesRef.value
+  if (!el || typeof ResizeObserver === 'undefined') return
+  contentRO?.disconnect()
+  contentRO = new ResizeObserver(() => { if (stickBottom.value) followBottom() })
+  for (const child of Array.from(el.children)) contentRO.observe(child)
+}
+function scheduleBindContentRO() { nextTick(bindContentRO) }
+// 直接子元素集合会随消息增减 / 流式区出现消失变化，增删后需重新 observe
+watch(messagesRef, () => scheduleBindContentRO())
+
 // 用户主动离开底部：停止跟随、露出悬浮按钮
 function detachFollow() {
   if (!stickBottom.value) return
@@ -1876,6 +1893,8 @@ onUnmounted(() => {
   if (followRaf) { cancelAnimationFrame(followRaf); followRaf = 0 }
   if (msgScrollRaf) { cancelAnimationFrame(msgScrollRaf); msgScrollRaf = 0 }
   if (jumpScrollTimer) { clearTimeout(jumpScrollTimer); jumpScrollTimer = null }
+  contentRO?.disconnect()
+  contentRO = null
 })
 
 // ===== keep-alive 下的滚动位置保存与还原 =====
@@ -4995,6 +5014,7 @@ onUnmounted(() => {
 
 // 贴底才自动跟随；否则只累计未读数，由悬浮按钮提示（用户正在看历史，别拽他）
 watch(() => chatStore.messages.length, (n, o) => {
+  scheduleBindContentRO()  // v-for 增删了 .message 直接子元素，重新 observe
   if (n <= o) return
   if (stickBottom.value) scrollToBottom()
   else unreadBelow.value += n - o
@@ -5020,7 +5040,10 @@ watch(() => chatStore.streamContent, () => followBottom())
 watch(() => chatStore.streamingSegments, () => followBottom(), { deep: true })
 watch(() => chatStore.taskProgress, () => followBottom())
 // 回合收尾：流式气泡消失、历史消息接管，高度会变一次，补一次贴底
-watch(() => chatStore.streaming, (v) => { if (!v) followBottom() })
+watch(() => chatStore.streaming, (v) => {
+  scheduleBindContentRO()  // 流式区 .message.assistant 出现/消失，重新 observe
+  if (!v) followBottom()
+})
 // 新审批到达时强制滚动到底部（审批需要立刻看见、立刻处理，优先级高于"正在看历史"）
 watch(() => chatStore.pendingApprovals.length, () => scrollToBottom())
 // 切换会话=换了一批消息：重新贴底、清未读，用 auto 直接落到最新处
