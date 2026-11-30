@@ -18,7 +18,7 @@
         @click="thinkingOpen = true"
       >{{ thinkingPreview }}</button>
       <n-collapse-transition :show="thinkingOpen">
-        <div class="thinking-body">
+        <div class="thinking-body" ref="thinkingBodyEl" @scroll.passive="onThinkingScroll">
           <ReasoningBody :text="reasoningPart" />
         </div>
       </n-collapse-transition>
@@ -38,7 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronUpOutline, ChevronDownOutline } from '@vicons/ionicons5'
 import { NCollapseTransition, NIcon } from 'naive-ui'
@@ -87,6 +87,32 @@ watch(isStreaming, (v) => {
   if (v) thinkingOpen.value = true
   else thinkingOpen.value = false
 }, { immediate: true })
+
+// ---- 思考体内部滚动跟随 ----
+// .thinking-body 有 max-height: 50vh + overflow-y: auto：思考内容超过半屏后
+// 在这个内部容器里滚动，流式新增的文字若不跟随会一直留在可视区外。
+// 用户手动上滚（距底超过阈值）暂停跟随，滚回底部自动恢复。
+const thinkingBodyEl = ref<HTMLElement | null>(null)
+const thinkingStick = ref(true)  // 新容器默认贴底
+const THINK_STICK_THRESHOLD = 24
+
+function onThinkingScroll() {
+  const el = thinkingBodyEl.value
+  if (!el) return
+  thinkingStick.value = el.scrollHeight - el.scrollTop - el.clientHeight <= THINK_STICK_THRESHOLD
+}
+
+// 注意 source 用 getter 形式：本段代码位于 reasoningPart 定义之前，
+// 直接传 computed 会立即求值撞上 const TDZ。
+watch(() => reasoningPart.value, () => {
+  if (!isStreaming.value) return
+  nextTick(() => {
+    const el = thinkingBodyEl.value
+    if (!el || !thinkingStick.value) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 0) return
+    el.scrollTop = el.scrollHeight
+  })
+})
 
 // ---- 解析 <think>...</think> 分离思考与最终回答 ----
 const parsedContent = computed(() => {

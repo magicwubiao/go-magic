@@ -21,7 +21,7 @@
           </span>
         </button>
         <n-collapse-transition :show="open">
-          <div class="thought-body">
+          <div class="thought-body" :ref="el => setBodyRef(el, i)" @scroll.passive="onBodyScroll(i)">
             <ReasoningBody :text="part.text" />
           </div>
         </n-collapse-transition>
@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NCollapseTransition } from 'naive-ui'
 import { stripZeroWidth } from '@/utils/text'
@@ -54,6 +54,44 @@ watch(
     if (v) open.value = true
   },
 )
+
+// ---- 思考体内部滚动跟随 ----
+// .thought-body 有 max-height: 50vh + overflow-y: auto：思考内容超过半屏后
+// 在这个内部容器里滚动，若不跟随，流式新增的文字始终在可视区之外（滚轴停在
+// 顶部不动）。按块跟踪"贴底"状态：用户手动上滚（距底超过阈值）就暂停跟随，
+// 滚回底部自动恢复——与消息区整体的贴底跟随语义一致。
+const bodyEls = new Map<number, HTMLElement>()
+const bodyStick = new Map<number, boolean>()
+const STICK_THRESHOLD = 24  // 距底 ≤ 此值视为贴底（吸收亚像素/平滑滚动残差）
+
+function setBodyRef(el: unknown, i: number) {
+  if (el instanceof HTMLElement) {
+    bodyEls.set(i, el)
+    if (!bodyStick.has(i)) bodyStick.set(i, true)  // 新块默认贴底
+  } else {
+    bodyEls.delete(i)
+    bodyStick.delete(i)
+  }
+}
+
+function onBodyScroll(i: number) {
+  const el = bodyEls.get(i)
+  if (!el) return
+  bodyStick.set(i, el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD)
+}
+
+// 思考文本流式增长时，把处于贴底状态的块拉到底部。
+// nextTick 等 DOM patch 完再量/写，否则读到的是旧 scrollHeight。
+watch(() => props.text, () => {
+  if (!props.streaming) return
+  nextTick(() => {
+    for (const [i, el] of bodyEls) {
+      if (!bodyStick.get(i)) continue
+      if (el.scrollHeight - el.scrollTop - el.clientHeight <= 0) continue
+      el.scrollTop = el.scrollHeight
+    }
+  })
+})
 
 // 按 <think>...</think> 拆分（大小写不敏感；未闭合的 think 归思考——流式窗口）。
 const parts = computed<Array<{ isThink: boolean; text: string }>>(() => {
