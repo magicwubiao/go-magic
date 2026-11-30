@@ -16,6 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	// Embed the IANA tz database so LoadLocation works inside the Alpine
+	// runtime image (Dockerfile stage 3 installs no tzdata). Without this,
+	// timezone="Asia/Shanghai" fails with "unknown timezone" even though it is
+	// a perfectly valid IANA name — which makes the error text self-contradictory.
+	_ "time/tzdata"
 )
 
 // ============================================================================
