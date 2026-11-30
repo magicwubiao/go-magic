@@ -259,6 +259,10 @@ export const useChatStore = defineStore('chat', () => {
   // 每个会话上次尝试实时续传的时刻，用于退避。服务端不可达时若在 onerror
   // 里无条件立刻重连，会形成"建流→立刻失败→再建流"的忙循环，反而拖慢恢复。
   const sessionLastResumeAt = new Map<string, number>()
+  // 每个会话上次因"事件缺口"（服务端丢帧 / seq 跳号）触发恢复的时刻。
+  // gap 帧与 seq 跳号检测可能对同一次丢帧同时报警，节流避免拆线重连叠加。
+  const sessionGapRecoverAt = new Map<string, number>()
+  const GAP_RECOVER_MIN_INTERVAL = 3000
   // 每个会话最近一次收到 SSE 事件（含 ping）的时刻。服务端在回合执行期间每
   // 5s 发一次 ping（turnKeepAliveInterval），因此"streaming 中却超过 15s 无任何
   // 事件"只有一种解释：连接已静默失联（浏览器半死连接不会触发 onerror）。
@@ -1221,6 +1225,48 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  // recoverFromGap 处理"服务端主动丢帧"造成的事件缺口。
+  //
+  // 触发源有两条，都指向同一个事实——这条连接上有一段事件没送达：
+  //   · 后端 gap 控制帧：appendEvent 因 sink 缓冲满被动丢弃事件时推送；
+  //   · 前端 seq 跳号：收到的 id > 已渲染位点 + 1，中间必有事件丢失。
+  //
+  // 关键在于缺口是**可精确补回**的：后端 appendEvent 先写补发日志、再投递，
+  // 丢弃只发生在投递环节。因此从"已渲染位点"重新挂一条附着流，服务端会把
+  // 缺口之后的所有事件按序重放，正文得以完整续上——这与 resync（位点已
+  // 失效、只能对账 checkpoint）是两条不同的路。
+  //
+  // 同步启动轮询兜底：即便续传建流失败（弱网 / 连接被服务端回收），回合
+  // 结束时轮询也能从落库的最终消息对账，最坏结果仍是"晚一点变完整"，而
+  // 不是"永远停在半截、必须手动刷新"。
+  function recoverFromGap(sessionId: string): void {
+    const st = sessionStates.value[sessionId]
+    if (!st) return
+    // 用户刚点过停止：结果由显式对账收尾，不再自动拆线重连。
+    if (stopSuppressed(sessionId)) return
+
+    const now = Date.now()
+    if (now - (sessionGapRecoverAt.get(sessionId) || 0) < GAP_RECOVER_MIN_INTERVAL) return
+    sessionGapRecoverAt.set(sessionId, now)
+
+    // 闭环 stale 连接：它已经漏了事件，留着只会与续传的重放交错、把
+    // 重复/跳号的事件又处理一遍。
+    const es = sessionEventSources.value[sessionId]
+    if (es) {
+      es.close()
+      sessionEventSources.value = { ...sessionEventSources.value, [sessionId]: null }
+    }
+
+    // 若仍在流式态，优先实时续传补齐缺口（force 绕过普通 resume 的退避，
+    // gap 是明确的数据丢失信号，值得立刻重建连接）。
+    if (st.streaming) {
+      tryAttachedResume(sessionId, { force: true })
+    }
+    // 轮询兜底：续传连不上 / 回合其实已结束（done 也丢了）时，靠 /running +
+    // /messages 在回合落库后对账出完整结果。
+    startStreamRecovery(sessionId)
+  }
+
   // ========== 前后台切换 / 网络恢复的主动探测 ==========
   //
   // 为什么必须主动探测：浏览器切后台会静默掐断连接，而 iOS Safari 切回前台
@@ -1964,6 +2010,22 @@ export const useChatStore = defineStore('chat', () => {
             // （事件本身不带可判重的业务键）。
             const rendered = sessionRenderedSeq.get(sessionId) || 0
             if (n <= rendered) return
+
+            // 缺口检测：seq 跳跃超过 1 说明中间有事件被服务端丢弃（缓冲满
+            // 时 appendEvent 会放弃投递，见 internal/server/chatqueue.go）。
+            // 心跳帧不带 id、不会推进位点，所以看门狗对此无感——若不主动
+            // 拆穿，正文会停在半截、界面一直转圈，刷新才发现服务端早已完成。
+            // 注意 rendered === 0 时不能判断跳号：重连补发的第一条事件 seq
+            // 本就可能大于 1（此前事件已渲染但 rendered 记录因故清零），
+            // 误判会导致无谓的反复拆线。
+            if (rendered > 0 && n > rendered + 1) {
+              void recoverFromGap(sessionId)
+              // 位点停在 rendered，本条事件也不处理：续传会从 rendered 之后
+              // 按序重放（含本条），既补上缺口又不会让本条 delta 被追加两次。
+              // 万一续传建流失败，轮询兜底会在回合落库后用最终消息对账。
+              return
+            }
+
             sessionRenderedSeq.set(sessionId, n)
             if (n > (sessionStreamOffsets.get(sessionId) || 0)) {
               sessionStreamOffsets.set(sessionId, n)
@@ -2166,6 +2228,15 @@ export const useChatStore = defineStore('chat', () => {
             // resync 本身不带 id（服务端 writeSSE 直发），不会被去重吞掉。
             sessionRenderedSeq.delete(sessionId)
             void resyncTurnFromServer(sessionId)
+            return
+          }
+
+          // gap：服务端 appendEvent 因监听缓冲满被动丢弃了事件。与 resync
+          // 不同，缺口事件仍在补发日志里，可以从已渲染位点精确续传补齐。
+          // gap 帧不带 id，不会被重放去重吞掉；按序重放由 recoverFromGap
+          // 触发的续传完成，这里只负责启动恢复。
+          if (data.type === 'gap') {
+            void recoverFromGap(sessionId)
             return
           }
 

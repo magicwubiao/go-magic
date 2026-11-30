@@ -340,3 +340,79 @@ func TestFlushPendingEventsEmitsQueuedFrames(t *testing.T) {
 		t.Fatal("flush on an empty sink blocked instead of returning immediately")
 	}
 }
+
+// TestDropEventSignalsGapAndKeepsReplayable 验证"监听者缓冲满被动丢帧"路径：
+// 丢弃必须 (1) 给该 sink 发 gap 信号，(2) 事件仍记入补发日志可从位点取回。
+//
+// 这是"两个对话同时提交、一个渲染一半、刷新后发现其实已完成"的根因回归：
+// 过去丢帧完全静默，前端 seq 跳号却没有任何信号，心跳又让看门狗误判连接健康，
+// 正文于是永远停在半截。gap 信号让前端按位点续传，补回丢失的那段。
+func TestDropEventSignalsGapAndKeepsReplayable(t *testing.T) {
+	old := dropSubscriberWait
+	dropSubscriberWait = 20 * time.Millisecond
+	defer func() { dropSubscriberWait = old }()
+
+	q := newSessionQueue()
+	snk := q.addSink()
+	defer q.closeSink(snk)
+
+	// 塞满 sink 缓冲且从不消费：后续广播必然走"缓冲满 → 等待 → 丢弃"分支。
+	for i := 0; i < turnEventBuffer; i++ {
+		q.broadcast(turnEvent{data: "data: {\"fill\":true}\n\n"})
+	}
+
+	// 这条事件会被丢弃。
+	q.broadcast(turnEvent{data: "data: {\"delta\":\"dropped\"}\n\n"})
+
+	// (1) gap 信号必须到达（非阻塞检查，避免用例挂死）。
+	select {
+	case <-snk.gapCh:
+		// ok
+	default:
+		t.Fatal("dropped event did not signal gap on the sink")
+	}
+
+	// (2) 丢弃的事件仍在补发日志里：从缓冲满之前的位点重连，应能拿到全部
+	// 事件（包括那条被丢弃的）。缓冲里的 1024 条 + 丢弃的 1 条。
+	replay, resync := q.addSinkFrom(uint64(turnEventBuffer - 1))
+	defer q.closeSink(replay)
+	if resync {
+		t.Fatal("unexpected resync: dropped event should remain replayable")
+	}
+	replayed := drainEvents(replay)
+	if len(replayed) != 2 {
+		t.Fatalf("want 2 replayed events (tail of buffer + dropped one), got %d", len(replayed))
+	}
+	last := replayed[len(replayed)-1]
+	if !strings.Contains(last.data, "dropped") {
+		t.Fatalf("dropped event missing from replay log: %q", last.data)
+	}
+}
+
+// TestFlushGapSignalWritesFrame 验证收尾时的 gap 排空：连接关闭前若有未消费
+// 的丢帧信号，必须写出 stream_gap 帧，否则前端拿不到通知、正文停在半截。
+func TestFlushGapSignalWritesFrame(t *testing.T) {
+	snk := newTurnSink()
+	snk.gapCh <- struct{}{}
+
+	var frames []string
+	flushGapSignal(snk, func(f string) bool {
+		frames = append(frames, f)
+		return true
+	})
+	if len(frames) != 1 {
+		t.Fatalf("want 1 gap frame, got %d", len(frames))
+	}
+	if !strings.Contains(frames[0], `"type":"gap"`) {
+		t.Fatalf("gap frame missing type: %q", frames[0])
+	}
+
+	// 排空后再调用不得重复写。
+	flushGapSignal(snk, func(f string) bool {
+		frames = append(frames, f)
+		return true
+	})
+	if len(frames) != 1 {
+		t.Fatalf("gap frame wrote twice: %#v", frames)
+	}
+}

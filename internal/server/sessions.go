@@ -1313,9 +1313,21 @@ func (s *Server) forwardTurnEvents(ctx context.Context, writeSSE func(string) bo
 			}
 			if ev.done && ev.queueIdle {
 				// 队列已排空：后面不会再有回合，可以安全收尾。
+				//
+				// 收尾前必须把丢帧信号送达。丢帧往往正是伴随尾部 delta 发生的
+				// （缓冲满时先丢中间/尾部 delta，done 反而投递成功），若这里
+				// 直接 return，gapCh 里那条信号就再没人消费：前端拿不到缺口
+				// 通知，用残缺的 streamContent 固化消息、连接又已关闭，只能
+				// 靠用户刷新看到落库的完整结果——正是"渲染一半"的最典型路径。
+				flushGapSignal(snk, writeSSE)
 				return
 			}
 			// ev.done 但队列非空：留在循环里等下一条的 stream_started。
+		case <-snk.gapCh:
+			// appendEvent 被动丢弃了事件：通知前端按位点续传，把缺口补回来。
+			if !writeSSE(sseGapPayload()) {
+				return
+			}
 		case <-hb.C:
 			if !writeSSE("data: {\"type\":\"ping\"}\n\n") {
 				return
@@ -1323,6 +1335,19 @@ func (s *Server) forwardTurnEvents(ctx context.Context, writeSSE func(string) bo
 		case <-ctx.Done():
 			return
 		}
+	}
+}
+
+// flushGapSignal 非阻塞地排空 sink 上的丢帧信号并写一条 stream_gap 帧。
+//
+// 调用点是"连接即将关闭"的收尾处：此刻若还有未被消费的 gapCh 信号，
+// 不补发就再也没有机会了（前端会带着残缺正文永久停在半截）。写失败
+// 一律忽略——连接本就要关闭，对端是否已走不影响收尾。
+func flushGapSignal(snk *turnSink, writeSSE func(string) bool) {
+	select {
+	case <-snk.gapCh:
+		writeSSE(sseGapPayload())
+	default:
 	}
 }
 
@@ -1401,6 +1426,22 @@ func sseResyncPayload(since uint64) string {
 		"type":   "resync",
 		"since":  since,
 		"reason": "requested event offset is no longer available; reload the turn state",
+	})
+	return "data: " + string(b) + "\n\n"
+}
+
+// sseGapPayload 告诉客户端"这条连接上有事件被丢弃，请按位点续传补齐"。
+//
+// 与 resync 的区别：resync 是位点已失效、无法补发，只能对账；gap 是事件
+// 仍在补发日志里（appendEvent 先记日志再投递，丢弃只发生在投递环节），
+// 客户端带着已渲染位点重连即可精确补齐整段缺口。
+//
+// 刻意不带 id：控制帧不参与位点推进，避免它把 rendered 推到缺口之后，
+// 导致补发的事件被前端当成"已渲染"而去重丢弃。
+func sseGapPayload() string {
+	b, _ := json.Marshal(map[string]interface{}{
+		"type":   "gap",
+		"reason": "one or more events were dropped; reconnect from last rendered seq to resync",
 	})
 	return "data: " + string(b) + "\n\n"
 }

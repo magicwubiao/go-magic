@@ -93,6 +93,13 @@ const (
 	queueWaitWarnThreshold = 5 * time.Second
 )
 
+// dropSubscriberWait 是 appendEvent 在 sink 缓冲满时等待监听者消费的时长，
+// 超过即放弃投递（回合继续，不被卡死的客户端拖住）。
+//
+// 刻意做成变量（而非上面的常量）：回归测试要复现"缓冲满 → 丢帧 → gap 信号"
+// 这条路径，若写死 5 秒，每个用例都要真等 5 秒。测试里临时调小即可。
+var dropSubscriberWait = 5 * time.Second
+
 // turnTimeout 返回本回合应使用的执行时限。
 //
 // 取值优先级：config.Agent.TurnTimeoutMinutes > sessionTurnTimeout 兜底。
@@ -146,12 +153,23 @@ type turnSink struct {
 	evch     chan turnEvent
 	done     chan struct{}
 	doneOnce sync.Once
+	// gapCh 在 appendEvent 因缓冲满而被动丢弃事件时收到信号（容量 1，
+	// 非阻塞发送，多次丢弃合并为一次通知）。转发循环（forwardTurnEvents /
+	// keepAlive）据此向客户端推一条 stream_gap 控制帧。
+	//
+	// 为什么必须显式通知：被丢弃的事件已经写入 evlog（可精确补发），但这条
+	// 连接永远收不到它，前端 seq 会跳号、正文停在半截。此时心跳照常下发，
+	// 前端"N 秒无事件"的停滞看门狗不会触发——用户看到的就是"渲染一半、
+	// 一直转圈，刷新才发现服务端早就跑完了"。gapCh 让这条活连接自己宣告
+	// "我漏了事件"，前端据此按位点续传补齐，而不是等看门狗或手动刷新。
+	gapCh chan struct{}
 }
 
 func newTurnSink() *turnSink {
 	return &turnSink{
-		evch: make(chan turnEvent, turnEventBuffer),
-		done: make(chan struct{}),
+		evch:  make(chan turnEvent, turnEventBuffer),
+		done:  make(chan struct{}),
+		gapCh: make(chan struct{}, 1),
 	}
 }
 
@@ -412,9 +430,20 @@ func (q *sessionQueue) appendEvent(ev turnEvent) bool {
 			case snk.evch <- ev:
 				delivered = true
 			case <-snk.done:
-			case <-time.After(5 * time.Second):
+			case <-time.After(dropSubscriberWait):
 				// 监听者长时间不消费（挂起的标签页 / 假死连接）：
 				// 放弃本次投递，回合继续执行，避免整条流水线被拖住。
+				//
+				// 但绝不能静默丢弃：事件已记入 evlog、seq 已推进，这条连接
+				// 却永远收不到它。心跳照常下发让前端看门狗误判连接健康，
+				// 于是正文停在半截、一直转圈，刷新才发现服务端早已完成。
+				// 发 gap 信号让转发循环通知前端按位点续传，把这段补回来。
+				// 容量 1 + default：多次丢帧合并为一次通知，补发一次即可
+				// 覆盖整段缺口（服务端从 since 之后按序重放所有事件）。
+				select {
+				case snk.gapCh <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}
@@ -1126,6 +1155,12 @@ func (s *Server) keepAlive(ctx context.Context, writeSSE func(string) bool, snk 
 				}
 			}
 			if ev.data != "" && !writeSSE(sseFrameWithID(ev.seq, ev.data)) {
+				return
+			}
+		case <-snk.gapCh:
+			// 空闲附着路径同样可能丢帧（例如补发的事件与实时事件叠加把
+			// evch 打满）。通知前端按位点续传，避免正文静默缺一段。
+			if !writeSSE(sseGapPayload()) {
 				return
 			}
 		case <-ticker.C:
