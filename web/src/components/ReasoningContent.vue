@@ -102,17 +102,12 @@ function onThinkingScroll() {
   thinkingStick.value = el.scrollHeight - el.scrollTop - el.clientHeight <= THINK_STICK_THRESHOLD
 }
 
-// 注意 source 用 getter 形式：本段代码位于 reasoningPart 定义之前，
-// 直接传 computed 会立即求值撞上 const TDZ。
-watch(() => reasoningPart.value, () => {
-  if (!isStreaming.value) return
-  nextTick(() => {
-    const el = thinkingBodyEl.value
-    if (!el || !thinkingStick.value) return
-    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 0) return
-    el.scrollTop = el.scrollHeight
-  })
-})
+// 注意：监听 reasoningPart 的 watch 必须写在 reasoningPart 声明**之后**
+//（见下方 finalPart/reasoningPart 定义处）。曾以为 source 用 getter 形式
+// `() => reasoningPart.value` 就能避开 const TDZ——错了：watch 创建时会
+// 立即执行一次 getter 来建立依赖收集与初始值，此时变量仍未初始化，照样
+// 抛 "Cannot access 'x' before initialization"，整块思考区渲染中断。
+// getter 只是延迟了"取值"，延迟不了"执行"。
 
 // ---- 解析 <think>...</think> 分离思考与最终回答 ----
 const parsedContent = computed(() => {
@@ -184,6 +179,18 @@ const parsedContent = computed(() => {
 
 const finalPart = computed(() => parsedContent.value.final)
 const reasoningPart = computed(() => parsedContent.value.reasoning)
+
+// 思考体流式跟随（原写在 reasoningPart 声明之前，watch 创建即执行 getter
+// 撞上 const TDZ，整块思考区渲染中断——移动到声明之后才是正解）。
+watch(() => reasoningPart.value, () => {
+  if (!isStreaming.value) return
+  nextTick(() => {
+    const el = thinkingBodyEl.value
+    if (!el || !thinkingStick.value) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 0) return
+    el.scrollTop = el.scrollHeight
+  })
+})
 
 // 折叠态预览：剥掉 Markdown 记号取首行纯文本，截 100 字符。
 const thinkingPreview = computed(() => {
