@@ -72,7 +72,7 @@ A complete agent cognitive system:
 
 Connect your agent to external platforms:
 
-Telegram, Discord, Slack, WeChat (iLink), WeCom, DingTalk, Feishu, QQ, LINE, Matrix, Microsoft Teams, Google Chat, Email, SMS.
+Telegram, Discord, Slack, WeChat (iLink), WeCom, DingTalk, Feishu, QQ, LINE, Matrix, Microsoft Teams, Google Chat.
 
 ### Bot Mode
 
@@ -197,13 +197,13 @@ The image is a multi-stage build (Node builds the frontend → Go compiles with 
 | 8091 / 8092 | DingTalk / Feishu | webhook callback |
 | 8084 / 8085 | Discord / Slack | webhook callback |
 | 8087 / 8088 | LINE / Teams | webhook callback |
-| 8089 / 8090 | Google Chat / SMS | webhook callback |
+| 8089 | Google Chat | webhook callback |
 | 8080 / 8081 | Gateway loopback ports (API / health) | not exposed outside the container |
 
 These ports are hardcoded constants in the source — no config key or env var overrides them:
 
 - `cmd/magic/server.go` — the `--port` default is `5000`
-- `internal/gateway/`: `dingtalk.go`, `feishu.go`, `discord.go`, `slack.go`, `line.go`, `teams.go`, `googlechat.go`, `sms.go` — per-platform `SetCallbackPort(...)`
+- `internal/gateway/`: `dingtalk.go`, `feishu.go`, `discord.go`, `slack.go`, `line.go`, `teams.go`, `googlechat.go` — per-platform `SetCallbackPort(...)`
 - `internal/gateway/gateway.go` — `DefaultAPIPort = 8080`, `DefaultHealthPort = 8081`
 
 So when overriding `command:` you must pass `--port 8642` explicitly, otherwise the process listens on 5000 while the mapping points at 8642. Any platform you want callbacks from also needs its port published, or the platform will never reach you.

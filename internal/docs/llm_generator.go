@@ -255,7 +255,7 @@ func (g *LLMGenerator) getConfigurationEntries() []DocumentationEntry {
 		},
 		{
 			Title:       "Gateway Configuration",
-			Description: "Configure messaging platforms: Telegram, Discord, Slack, Teams, Email, SMS.",
+			Description: "Configure messaging platforms: Telegram, Discord, Slack, Teams, Google Chat.",
 			Path:        "/user-guide/configuration#gateway",
 		},
 		{
@@ -593,8 +593,6 @@ func (g *LLMGenerator) generateGatewayReference() string {
 	buf.WriteString("- Slack\n")
 	buf.WriteString("- Signal\n")
 	buf.WriteString("- Matrix\n")
-	buf.WriteString("- Email (SMTP)\n")
-	buf.WriteString("- SMS\n")
 	buf.WriteString("- DingTalk\n")
 	buf.WriteString("- Feishu\n")
 	buf.WriteString("- WeCom\n")

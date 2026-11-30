@@ -472,21 +472,6 @@ type PlatformConfig struct {
 	// Google Chat fields
 	WebhookURL  string `json:"webhook_url,omitempty"`  // googlechat space incoming webhook (send + space identity)
 	EventsToken string `json:"events_token,omitempty"` // googlechat shared secret on inbound ?token=
-	// Email fields（IMAP 收 + SMTP 发；smtp_*/imap_user 留空时默认回落到 email/password）
-	Email        string `json:"email,omitempty"` // 机器人自己的邮箱地址
-	IMAPHost     string `json:"imap_host,omitempty"`
-	IMAPPort     int    `json:"imap_port,omitempty"` // 默认 993（隐式 TLS）；143 = STARTTLS
-	IMAPUser     string `json:"imap_user,omitempty"`
-	IMAPPass     string `json:"imap_pass,omitempty"`
-	SMTPHost     string `json:"smtp_host,omitempty"`
-	SMTPPort     int    `json:"smtp_port,omitempty"` // 默认 465（隐式 TLS）；587/25 = STARTTLS
-	SMTPUser     string `json:"smtp_user,omitempty"`
-	SMTPPass     string `json:"smtp_pass,omitempty"`
-	PollInterval int    `json:"poll_interval,omitempty"` // email 收件轮询秒数，默认 30
-	// SMS（Twilio）fields
-	AccountSID string `json:"account_sid,omitempty"`
-	AuthToken  string `json:"auth_token,omitempty"`
-	From       string `json:"from,omitempty"` // Twilio 号码（E.164），sms 用
 }
 
 // BotModeConfig enables/disables Bot Mode and tunes its behavior.

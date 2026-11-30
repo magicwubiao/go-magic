@@ -117,9 +117,9 @@
       <n-form v-if="editingPlatform" label-placement="left" label-width="120" size="small">
         <!-- 通用 Token 只适用于 bot-token 类平台（telegram/discord/slack/line/matrix/wechat_ilink）。
              QQ / WeCom / Teams 为 App 凭据专用表单；dingtalk / feishu 为 App 凭据模式，后端用
-             appKey/appSecret 自动换取并缓存 token；googlechat / email / sms 也是专用字段表单，
+             appKey/appSecret 自动换取并缓存 token；googlechat 也是专用字段表单，
              这些平台一律不走通用 Token（填了不生效）。 -->
-        <n-form-item v-if="!['qq', 'wecom', 'dingtalk', 'feishu', 'teams', 'googlechat', 'email', 'sms'].includes(editingPlatform.id)" label="Token">
+        <n-form-item v-if="!['qq', 'wecom', 'dingtalk', 'feishu', 'teams', 'googlechat'].includes(editingPlatform.id)" label="Token">
           <n-input
             v-model:value="editingPlatform.token"
             type="password"
@@ -203,59 +203,6 @@
           </n-form-item>
           <n-alert type="info" :show-icon="false" style="font-size: 12px; margin-top: 4px;">
             {{ t('gateway.googlechatHint') }}
-          </n-alert>
-        </template>
-
-        <!-- Email：IMAP 收信 + SMTP 发信（轮询，无需公网回调端口） -->
-        <template v-if="editingPlatform.id === 'email'">
-          <n-form-item label="Email">
-            <n-input v-model:value="editingPlatform.email" placeholder="bot@example.com" />
-          </n-form-item>
-          <n-form-item label="IMAP Host">
-            <n-input v-model:value="editingPlatform.imapHost" placeholder="imap.example.com" />
-          </n-form-item>
-          <n-form-item label="IMAP Port">
-            <n-input v-model:value="editingPlatform.imapPort" placeholder="993 (implicit TLS)" />
-          </n-form-item>
-          <n-form-item label="IMAP User">
-            <n-input v-model:value="editingPlatform.imapUser" placeholder="defaults to Email address" />
-          </n-form-item>
-          <n-form-item label="IMAP Password">
-            <n-input v-model:value="editingPlatform.imapPass" type="password" show-password-on="click" placeholder="App password" />
-          </n-form-item>
-          <n-form-item label="SMTP Host">
-            <n-input v-model:value="editingPlatform.smtpHost" placeholder="smtp.example.com (defaults to IMAP Host)" />
-          </n-form-item>
-          <n-form-item label="SMTP Port">
-            <n-input v-model:value="editingPlatform.smtpPort" placeholder="465 (implicit TLS)" />
-          </n-form-item>
-          <n-form-item label="SMTP User">
-            <n-input v-model:value="editingPlatform.smtpUser" placeholder="defaults to Email address" />
-          </n-form-item>
-          <n-form-item label="SMTP Password">
-            <n-input v-model:value="editingPlatform.smtpPass" type="password" show-password-on="click" placeholder="defaults to IMAP Password" />
-          </n-form-item>
-          <n-form-item label="Poll Interval (s)">
-            <n-input v-model:value="editingPlatform.pollInterval" placeholder="30" />
-          </n-form-item>
-          <n-alert type="info" :show-icon="false" style="font-size: 12px; margin-top: 4px;">
-            {{ t('gateway.emailHint') }}
-          </n-alert>
-        </template>
-
-        <!-- SMS：Twilio（Account SID + Auth Token + 发信号码） -->
-        <template v-if="editingPlatform.id === 'sms'">
-          <n-form-item label="Account SID">
-            <n-input v-model:value="editingPlatform.accountSid" placeholder="Twilio Account SID" />
-          </n-form-item>
-          <n-form-item label="Auth Token">
-            <n-input v-model:value="editingPlatform.authToken" type="password" show-password-on="click" placeholder="Twilio Auth Token" />
-          </n-form-item>
-          <n-form-item label="From Number">
-            <n-input v-model:value="editingPlatform.fromNumber" placeholder="+1xxxxxxxxxx (Twilio number)" />
-          </n-form-item>
-          <n-alert type="info" :show-icon="false" style="font-size: 12px; margin-top: 4px;">
-            {{ t('gateway.smsHint') }}
           </n-alert>
         </template>
       </n-form>
@@ -374,21 +321,6 @@ interface Platform {
   // googlechat
   webhookUrl: string
   eventsToken: string
-  // email (IMAP + SMTP)
-  email: string
-  imapHost: string
-  imapPort: string
-  imapUser: string
-  imapPass: string
-  smtpHost: string
-  smtpPort: string
-  smtpUser: string
-  smtpPass: string
-  pollInterval: string
-  // sms (Twilio)
-  accountSid: string
-  authToken: string
-  fromNumber: string
 }
 
 interface QRResponse {
@@ -445,9 +377,6 @@ function createPlatform(id: string, tokenLabel: string, tokenPlaceholder: string
     appKey: '', appSecret: '', appId: '', wsUrl: '', botId: '',
     mode: '', modeOptions: [],
     webhookUrl: '', eventsToken: '',
-    email: '', imapHost: '', imapPort: '', imapUser: '', imapPass: '',
-    smtpHost: '', smtpPort: '', smtpUser: '', smtpPass: '', pollInterval: '',
-    accountSid: '', authToken: '', fromNumber: '',
   })
 }
 
@@ -464,14 +393,12 @@ const platforms = ref<Platform[]>([
   createPlatform('matrix', 'Token', 'Matrix Token'),
   createPlatform('teams', 'App ID', 'Microsoft App ID'),
   createPlatform('googlechat', 'Webhook URL', 'https://chat.googleapis.com/v1/spaces/...'),
-  createPlatform('email', 'Email', 'bot@example.com'),
-  createPlatform('sms', 'Account SID', 'Twilio Account SID'),
 ])
 
 // wechat_ilink / wecom 支持扫码登录（wecom 为官方智能机器人扫码创建；whatsapp 已于 2026-09 移除）。
 // qq 仅官方机器人（AppID/AppSecret）；个人 QQ 扫码 OneBot 模式已移除。
 // dingtalk / feishu 是企业自建应用凭据模式、官方无个人扫码通道；
-// teams / googlechat / email / sms 均为凭据/Webhook 直配模式，故这些平台不开扫码按钮。
+// teams / googlechat 均为凭据/Webhook 直配模式，故这些平台不开扫码按钮。
 
 const enabledCount = computed(() => (platforms.value || []).filter(p => p.enabled).length)
 
@@ -507,7 +434,7 @@ function isConnected(platform: Platform): boolean {
 
 // Platforms whose runtime Connect is structurally safe to re-run after a
 // disconnect (each Connect builds a fresh connection / session). Webhook-style
-// platforms (dingtalk/feishu/slack/line/matrix + teams/googlechat/email/sms)
+// platforms (dingtalk/feishu/slack/line/matrix + teams/googlechat)
 // restore by restarting the gateway instead.
 const reconnectablePlatforms = new Set(['telegram', 'discord', 'qq', 'wecom'])
 
@@ -559,19 +486,6 @@ function populateFromConfig(cfg: any) {
     platform.mode = pc.mode || ''
     platform.webhookUrl = pc.webhook_url || ''
     platform.eventsToken = pc.events_token || ''
-    platform.email = pc.email || ''
-    platform.imapHost = pc.imap_host || ''
-    platform.imapPort = pc.imap_port != null ? String(pc.imap_port) : ''
-    platform.imapUser = pc.imap_user || ''
-    platform.imapPass = pc.imap_pass || ''
-    platform.smtpHost = pc.smtp_host || ''
-    platform.smtpPort = pc.smtp_port != null ? String(pc.smtp_port) : ''
-    platform.smtpUser = pc.smtp_user || ''
-    platform.smtpPass = pc.smtp_pass || ''
-    platform.pollInterval = pc.poll_interval != null ? String(pc.poll_interval) : ''
-    platform.accountSid = pc.account_sid || ''
-    platform.authToken = pc.auth_token || ''
-    platform.fromNumber = pc.from || ''
 
     if (platform.id === 'qq') {
       // 仅官方机器人：强制清掉历史 onebot/onebot_v11 mode（OneBot 接入已移除）
@@ -604,19 +518,6 @@ function buildPlatformPayload(platform: Platform): Record<string, any> {
   if (platform.botId) payload.bot_id = platform.botId
   if (platform.webhookUrl) payload.webhook_url = platform.webhookUrl
   if (platform.eventsToken) payload.events_token = platform.eventsToken
-  if (platform.email) payload.email = platform.email
-  if (platform.imapHost) payload.imap_host = platform.imapHost
-  if (platform.imapPort) payload.imap_port = platform.imapPort
-  if (platform.imapUser) payload.imap_user = platform.imapUser
-  if (platform.imapPass) payload.imap_pass = platform.imapPass
-  if (platform.smtpHost) payload.smtp_host = platform.smtpHost
-  if (platform.smtpPort) payload.smtp_port = platform.smtpPort
-  if (platform.smtpUser) payload.smtp_user = platform.smtpUser
-  if (platform.smtpPass) payload.smtp_pass = platform.smtpPass
-  if (platform.pollInterval) payload.poll_interval = platform.pollInterval
-  if (platform.accountSid) payload.account_sid = platform.accountSid
-  if (platform.authToken) payload.auth_token = platform.authToken
-  if (platform.fromNumber) payload.from = platform.fromNumber
 
   if (platform.id === 'qq') {
     // 仅官方机器人：OneBot 模式已移除，保存时用空串清除历史 mode=onebot/onebot_v11

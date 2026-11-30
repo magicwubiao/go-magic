@@ -82,7 +82,7 @@ func TestPlatformRegistry_AllPlatforms(t *testing.T) {
 	expected := []string{
 		"qq", "telegram", "discord", "slack",
 		"feishu", "wechat_ilink", "wecom", "dingtalk",
-		"line", "matrix", "teams", "googlechat", "email", "sms",
+		"line", "matrix", "teams", "googlechat",
 	}
 
 	for _, id := range expected {

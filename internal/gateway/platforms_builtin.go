@@ -228,30 +228,4 @@ func RegisterBuiltinPlatforms() {
 		return NewGoogleChatGateway(webhookURL, eventsToken), nil
 	})
 
-	// Email —— 2026-09 海外新增（IMAP 收 + SMTP 发）
-	registry.Register(PlatformInfo{
-		ID:          "email",
-		Name:        "Email",
-		Description: "Email gateway (IMAP receive + SMTP send)",
-		Version:     "1.0.0",
-		Author:      "go-magic",
-		Tags:        []string{"email", "imap", "smtp"},
-	}, func(ctx context.Context, config map[string]interface{}) (PlatformHandler, error) {
-		return NewEmailGateway(parseEmailConfig(config)), nil
-	})
-
-	// SMS —— 2026-09 海外新增（Twilio）
-	registry.Register(PlatformInfo{
-		ID:          "sms",
-		Name:        "SMS",
-		Description: "SMS gateway via Twilio (account_sid/auth_token/from)",
-		Version:     "1.0.0",
-		Author:      "go-magic",
-		Tags:        []string{"sms", "twilio", "phone"},
-	}, func(ctx context.Context, config map[string]interface{}) (PlatformHandler, error) {
-		accountSID := getConfigString(config, "account_sid", "sid")
-		authToken := getConfigString(config, "auth_token", "token", "password")
-		fromNumber := getConfigString(config, "from", "from_number")
-		return NewSmsGateway(accountSID, authToken, fromNumber), nil
-	})
 }

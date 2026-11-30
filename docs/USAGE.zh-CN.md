@@ -44,7 +44,7 @@
 | **Bot 模式** | 具名 Agent 档案：独立人设、模型绑定、持久化会话、定时例程，Bot 之间可互发消息 |
 | **群聊 / Rooms** | 多个 Bot 在同一房间里多轮发言、互相 @ 拉人 |
 | **跨机器 Peer** | 一台机器上的 Bot 可以直接给另一台机器上的 Bot 发消息 |
-| **消息网关** | 14 个平台：telegram、discord、slack、wechat_ilink、wecom、dingtalk、feishu、qq、line、matrix、teams、googlechat、email、sms |
+| **消息网关** | 12 个平台：telegram、discord、slack、wechat_ilink、wecom、dingtalk、feishu、qq、line、matrix、teams、googlechat |
 | **工具系统** | 43 个内置工具，11 个工具集（web / file / terminal / browser / code_execution / memory / skills / session / cron / delegation / utility） |
 | **技能系统** | 渐进式加载（L0/L1/L2），三级来源（内置 / 全局 / 工作区），支持自动生成的技能审核流 |
 | **Cortex 认知架构** | 记忆（SOUL.md / USER.md / 快照）、感知、规划、执行、技能进化 |
@@ -718,8 +718,6 @@ magic gateway restart
 | `matrix` | Matrix | `homeserver`、`user_id`、`token`（或 `mode: password` + `password`） |
 | `teams` | Microsoft Teams（Bot Framework） | `app_id`、`app_secret`；Messaging endpoint 指向公网地址 + `/teams/events`（回调端口 8088） |
 | `googlechat` | Google Chat | `webhook_url`、`events_token`；Events 投递地址 → `/gchat/events`（回调端口 8089） |
-| `email` | Email（IMAP 收信 + SMTP 发信） | `email`、`imap_host`/`imap_port`/`imap_user`/`imap_pass`、`smtp_host`/`smtp_port`/`smtp_user`/`smtp_pass`、`poll_interval`（轮询收件箱，无需回调端口） |
-| `sms` | 短信（Twilio） | `account_sid`、`auth_token`、`from`；Messaging Webhook → `/sms/events`（回调端口 8090） |
 
 ### 12.2 配置示例
 
@@ -1872,7 +1870,7 @@ README 与自动生成的文档里曾提到 `GO_MAGIC_PROFILE`、`MAGIC_HOME`、
 
 - 钉钉回调改为 **8091**、飞书改为 **8092**，避开网关保留的 8080/8081。
 - 8080/8081 收敛为单一常量源 `gateway.DefaultAPIPort` / `gateway.DefaultHealthPort`；`internal/server` 和 `cmd/magic/health.go` 改为引用它，不再各写一份字面量（此前正是这种重复导致了端口撞车无人察觉）。
-- `Dockerfile` 的 `EXPOSE` 与 `docker-compose.yml` 的 `ports` 补齐真实回调端口：**8091 钉钉、8092 飞书、8084 Discord、8085 Slack、8087 LINE、8088 Teams、8089 Google Chat、8090 SMS**。只用到的平台才需要放开对应端口，用不到的建议整行删掉。
+- `Dockerfile` 的 `EXPOSE` 与 `docker-compose.yml` 的 `ports` 补齐真实回调端口：**8091 钉钉、8092 飞书、8084 Discord、8085 Slack、8087 LINE、8088 Teams、8089 Google Chat**。只用到的平台才需要放开对应端口，用不到的建议整行删掉。
 - 顺带更正：`8643` 其实**没有任何服务监听**（只出现在 CORS 允许源列表里），原文档把各平台回调说成「统一走 8643」是错的。
 
 > **升级注意**：改成 8091/8092 后，请把钉钉/飞书后台登记的 webhook 地址端口一并改掉。

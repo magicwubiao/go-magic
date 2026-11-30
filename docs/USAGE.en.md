@@ -44,7 +44,7 @@
 | **Bot mode** | Named agent profiles: independent persona, model binding, persistent sessions, scheduled routines; bots can message each other |
 | **Group chat / Rooms** | Multiple bots hold multi-round conversations in one room and @-mention each other to pull others in |
 | **Cross-machine Peer** | A bot on one machine can message a bot on another machine directly |
-| **Messaging gateways** | 14 platforms: telegram, discord, slack, wechat_ilink, wecom, dingtalk, feishu, qq, line, matrix, teams, googlechat, email, sms |
+| **Messaging gateways** | 12 platforms: telegram, discord, slack, wechat_ilink, wecom, dingtalk, feishu, qq, line, matrix, teams, googlechat |
 | **Tool system** | 43 built-in tools, 11 toolsets (web / file / terminal / browser / code_execution / memory / skills / session / cron / delegation / utility) |
 | **Skills system** | Progressive loading (L0/L1/L2), three-tier sources (built-in / global / workspace), with a review flow for auto-generated skills |
 | **Cortex cognitive architecture** | Memory (SOUL.md / USER.md / snapshots), perception, planning, execution, skill evolution |
@@ -720,8 +720,6 @@ magic gateway restart
 | `matrix` | Matrix | `homeserver`, `user_id`, `token` (or `mode: password` + `password`) |
 | `teams` | Microsoft Teams (Bot Framework) | `app_id`, `app_secret`; Messaging endpoint → public URL + `/teams/events` (callback port 8088) |
 | `googlechat` | Google Chat | `webhook_url`, `events_token`; Events delivery → `/gchat/events` (callback port 8089) |
-| `email` | Email (IMAP receive + SMTP send) | `email`, `imap_host`/`imap_port`/`imap_user`/`imap_pass`, `smtp_host`/`smtp_port`/`smtp_user`/`smtp_pass`, `poll_interval` (polls INBOX — no callback port) |
-| `sms` | SMS (Twilio) | `account_sid`, `auth_token`, `from`; Messaging webhook → `/sms/events` (callback port 8090) |
 
 ### 12.2 Config example
 
@@ -1900,7 +1898,7 @@ Three intertwined problems:
 
 - DingTalk moved to **8091** and Feishu to **8092**, clear of the gateway's reserved 8080/8081.
 - 8080/8081 are now single-sourced as `gateway.DefaultAPIPort` / `gateway.DefaultHealthPort`; `internal/server` and `cmd/magic/health.go` reference them instead of repeating the literals (that duplication is exactly how the collisions went unnoticed).
-- `EXPOSE` in the `Dockerfile` and `ports` in `docker-compose.yml` now list the real callback ports: **8091 DingTalk, 8092 Feishu, 8084 Discord, 8085 Slack, 8087 LINE, 8088 Teams, 8089 Google Chat, 8090 SMS**. Only publish the ones you actually use; delete the rest.
+- `EXPOSE` in the `Dockerfile` and `ports` in `docker-compose.yml` now list the real callback ports: **8091 DingTalk, 8092 Feishu, 8084 Discord, 8085 Slack, 8087 LINE, 8088 Teams, 8089 Google Chat**. Only publish the ones you actually use; delete the rest.
 - Related correction: **nothing listens on `8643`** (it only appears in the CORS allow-list), so the old claim that platform callbacks "go through 8643" was wrong.
 
 > **Upgrade note**: after switching to 8091/8092, update the port in the webhook URLs registered in the DingTalk/Feishu consoles as well.

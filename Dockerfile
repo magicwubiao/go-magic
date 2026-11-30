@@ -134,10 +134,10 @@ USER magic
 #   8091 dingtalk      8092 feishu
 #   8084 discord       8085 slack
 #   8087 line          8088 teams
-#   8089 googlechat    8090 sms
+#   8089 googlechat
 # Note: 8080/8081 are the gateway's own loopback ports (API / health check) and are
 # not exposed outside the container.
-EXPOSE 8642 8643 8084 8085 8087 8088 8089 8090 8091 8092
+EXPOSE 8642 8643 8084 8085 8087 8088 8089 8091 8092
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \

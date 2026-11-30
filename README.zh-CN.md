@@ -72,7 +72,7 @@ Vue 3 / TypeScript 前端，功能包括：
 
 将 Agent 接入外部平台：
 
-Telegram、Discord、Slack、WeChat（iLink）、WeCom、钉钉、飞书、QQ、LINE、Matrix、Microsoft Teams、Google Chat、Email、SMS。
+Telegram、Discord、Slack、WeChat（iLink）、WeCom、钉钉、飞书、QQ、LINE、Matrix、Microsoft Teams、Google Chat。
 
 ### Bot 模式
 
@@ -197,13 +197,13 @@ magic server
 | 8091 / 8092 | 钉钉 / 飞书 | webhook 回调 |
 | 8084 / 8085 | Discord / Slack | webhook 回调 |
 | 8087 / 8088 | LINE / Teams | webhook 回调 |
-| 8089 / 8090 | Google Chat / SMS | webhook 回调 |
+| 8089 | Google Chat | webhook 回调 |
 | 8080 / 8081 | 网关自身回环端口（API / 健康检查） | 不对容器外暴露 |
 
 这些端口在源码中是硬编码常量，没有配置项或环境变量可以覆盖：
 
 - `cmd/magic/server.go` — `--port` 默认值 `5000`
-- `internal/gateway/` 下 `dingtalk.go`、`feishu.go`、`discord.go`、`slack.go`、`line.go`、`teams.go`、`googlechat.go`、`sms.go` — 各平台 `SetCallbackPort(...)`
+- `internal/gateway/` 下 `dingtalk.go`、`feishu.go`、`discord.go`、`slack.go`、`line.go`、`teams.go`、`googlechat.go` — 各平台 `SetCallbackPort(...)`
 - `internal/gateway/gateway.go` — `DefaultAPIPort = 8080`、`DefaultHealthPort = 8081`
 
 因此：覆盖 `command:` 时必须显式带上 `--port 8642`，否则容器内监听 5000、映射 8642 直接失效；需要哪个平台的回调，就必须映射对应端口，否则平台永远收不到通知。

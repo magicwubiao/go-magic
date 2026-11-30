@@ -312,7 +312,7 @@ type GatewayConfig struct {
 // 的 ListenAndServe 会因 EADDRINUSE 静默启动失败。
 //
 // 平台回调端口现状：dingtalk=8091, feishu=8092, discord=8084, slack=8085,
-// line=8087, teams=8088, googlechat=8089, sms=8090。
+// line=8087, teams=8088, googlechat=8089。
 const (
 	// DefaultAPIPort is the loopback-only port of the gateway's embedded API server.
 	DefaultAPIPort = 8080

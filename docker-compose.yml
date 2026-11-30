@@ -30,7 +30,6 @@ services:
       - "8087:8087"   # LINE
       - "8088:8088"   # Teams
       - "8089:8089"   # Google Chat
-      - "8090:8090"   # SMS (Twilio)
     environment:
       # TZ matters for the cron entries (`magic cron` / bot routines) and for log
       # timestamps: with TZ=UTC a "0 9 * * *" routine fires at 17:00 Beijing time.
