@@ -52,6 +52,56 @@ func TestLineCountConsistency(t *testing.T) {
 	if editRes.(map[string]interface{})["total_lines"] != readTotal {
 		t.Fatalf("file_edit total_lines: got %v, want %v", editRes.(map[string]interface{})["total_lines"], readTotal)
 	}
+
+	// write_file 曾漏改：strings.Count("\n")+1 把末尾换行算成额外一行。
+	writePath := filepath.Join(dir, "b.txt")
+	writeRes, err := (&WriteFileTool{}).Execute(ctx, map[string]interface{}{
+		"path":    writePath,
+		"content": "one\ntwo\nthree\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := writeRes.(map[string]interface{})["lines"]; got != readTotal {
+		t.Fatalf("write_file lines: got %v, want %v (same as read_file)", got, readTotal)
+	}
+}
+
+// write_file 的行数边界必须和 read_file / splitContentLines 的口径一致。
+func TestWriteFileLineCountEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		want    int
+	}{
+		{"empty", "", 0},
+		{"no_trailing_newline", "a", 1},
+		{"trailing_newline", "a\n", 1},
+		{"crlf", "a\r\nb\n", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name+".txt")
+			res, err := (&WriteFileTool{}).Execute(context.Background(), map[string]interface{}{
+				"path":    path,
+				"content": tc.content,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := res.(map[string]interface{})["lines"]; got != tc.want {
+				t.Errorf("write_file lines: got %v, want %d", got, tc.want)
+			}
+			readRes, err := (&ReadFileTool{}).Execute(context.Background(), map[string]interface{}{"path": path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := readRes.(map[string]interface{})["total"]; got != tc.want {
+				t.Errorf("read_file total: got %v, want %d", got, tc.want)
+			}
+		})
+	}
 }
 
 // 改 1 行必须报 add=1/remove=1，且 hunk 头不出现幻影行。

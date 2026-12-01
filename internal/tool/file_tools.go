@@ -576,10 +576,10 @@ func (t *WriteFileTool) Execute(ctx context.Context, args map[string]interface{}
 	// 更新租约与"本写者已见版本"，否则本写者紧接着的下一次覆盖会被自己误判。
 	noteFileWritten(ctx, absPath)
 
-	lineCount := 0
-	if content != "" {
-		lineCount = strings.Count(content, "\n") + 1
-	}
+	// 行数口径与 read_file / batch_read / file_edit 统一：末尾换行只是
+	// 最后一行的结束符，不额外算一行。此前 strings.Count("\n")+1 会让
+	// "a\nb\n" 报 3 行，而读取同一文件的工具都报 2。
+	lineCount := countContentLines(normalizeLineEndings(content))
 	result := map[string]interface{}{
 		"success": true,
 		"path":    absPath,
