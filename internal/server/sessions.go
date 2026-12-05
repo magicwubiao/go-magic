@@ -1225,6 +1225,11 @@ func (s *Server) enqueueChatTurn(sessionID, content string, contentParts []types
 		if spawnWorker {
 			safeGo(func() { s.runQueue(sessionID, queue, gen) })
 		}
+		// 命中查重本身不产生新的入队动作，也就不带 enqueue 里的 cond.Signal。
+		// 若此刻 worker 正挂在 cond.Wait 上（或 workerLive 标记与真实 worker
+		// 状态短暂不一致），队列里那条已存在的重复项会一直没人取，用户看到
+		// 的就是"点重发毫无反应"。Broadcast 对健康的 worker 是幂等空操作。
+		queue.cond.Broadcast()
 		return dupItem, true
 	}
 	// enqueue 内部会 cond.Signal 唤醒正在等待的 worker。
@@ -2014,13 +2019,28 @@ func (s *Server) handleSessionMessages(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 
+		// 没有 SSE 监听者时，本回合的 stream_started/delta/done 没有任何连接能
+		// 收到：worker 仍会把回合跑完并落库（runQueuedTurn 的无人监听兜底），
+		// 但页面上就是"发送成功、模型没有应答"，往往要用户重发一次（重发会
+		// 新建一条带 sink 的流）才看到结果。把事实显式回给前端，让它立刻补挂
+		// 一条附着流承接事件，而不是等 15s 后的停滞对账。
+		//
+		// 典型触发：上一回合 done(queue_idle) 后服务端 handler 已 return 并
+		// 摘掉 sink，前端那条连接对象却还挂在 sessionEventSources 上——下一次
+		// 发送因此走 /messages 复用"半死连接"，事件推给了一个已经不存在的订阅者。
+		streamRequired := false
+		if q := s.lookupSessionQueue(sessionID); q != nil {
+			streamRequired = !q.hasAnySink()
+		}
+
 		jsonResponse(w, map[string]interface{}{
-			"id":        item.id,
-			"role":      "user",
-			"content":   parsed.content,
-			"queued":    !dup,
-			"duplicate": dup,
-			"timestamp": item.createdAt.Unix(),
+			"id":              item.id,
+			"role":            "user",
+			"content":         parsed.content,
+			"queued":          !dup,
+			"duplicate":       dup,
+			"timestamp":       item.createdAt.Unix(),
+			"stream_required": streamRequired,
 		})
 	default:
 		http.Error(w, "method not allowed", 405)

@@ -268,6 +268,99 @@ export const useChatStore = defineStore('chat', () => {
   // 事件"只有一种解释：连接已静默失联（浏览器半死连接不会触发 onerror）。
   // 流停滞看门狗据此主动拆线并走续传/轮询恢复，否则界面会永远停在"生成中"。
   const sessionLastEventAt = new Map<string, number>()
+  // ===== 提交确认（"点了发送却什么都没发生"的兜底） =====
+  //
+  // 一条消息从"点了发送"到服务端广播 stream_started 之间存在一段无人负责的
+  // 状态：state.streaming 要到 stream_started 才置 true，因此 startStreamRecovery
+  // 与 tryAttachedResume（都要求 st.streaming）在这一段完全不生效；排队态看门狗
+  // 又只在连接静默超过阈值后才动手，且 /running 的空快照会先把 local_* 占位
+  // 删掉。结果就是提交流半死（服务端已入队甚至已跑完，事件却没有承接者）时，
+  // 界面停在"什么都没有"，用户只能重发一次重新建流才看到回答。
+  //
+  // 这里给每次提交挂一个一次性确认：到点若这条消息仍以排队占位存在，就主动
+  // 向服务端对账，并把缺失的事件连接补上。
+  const SUBMIT_CONFIRM_TIMEOUT_MS = 12000
+  const sessionPendingSubmits = new Map<string, { localId: string; content: string; at: number }>()
+  const sessionSubmitConfirmTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  function clearSubmitPending(sessionId: string, localId?: string): void {
+    const p = sessionPendingSubmits.get(sessionId)
+    if (!p || (localId && p.localId !== localId)) return
+    sessionPendingSubmits.delete(sessionId)
+    const t = sessionSubmitConfirmTimers.get(sessionId)
+    if (t) {
+      clearTimeout(t)
+      sessionSubmitConfirmTimers.delete(sessionId)
+    }
+  }
+
+  // ensureStreamListener 在"本端没有可用事件连接"时补挂一条附着流。
+  // 服务端 worker 广播的 stream_started/delta 会落到队列的 sink 上；没有 sink
+  // 时它们只走"无人监听兜底"落库，页面一个字都收不到。
+  function ensureStreamListener(sessionId: string): void {
+    if (sessionEventSources.value[sessionId]) return
+    const es = sessionsApi.attachStream(sessionId, currentStreamOffset(sessionId))
+    sessionEventSources.value = { ...sessionEventSources.value, [sessionId]: es }
+    attachStreamHandlers(sessionId, es)
+  }
+
+  async function confirmPendingSubmit(sessionId: string, localId: string): Promise<void> {
+    const p = sessionPendingSubmits.get(sessionId)
+    if (!p || p.localId !== localId) return
+    const st = sessionStates.value[sessionId]
+    if (!st) {
+      clearSubmitPending(sessionId, localId)
+      return
+    }
+    const stillQueued = st.queued.some(q =>
+      q.turnId === localId || (p.content !== '' && q.content === p.content))
+    if (!stillQueued || st.streaming) {
+      clearSubmitPending(sessionId, localId)
+      return
+    }
+    try {
+      const running = await sessionsApi.getSessionRunning(sessionId)
+      if (!running.running && running.queue_depth === 0) {
+        // 服务端已把回合跑完（或压根没收到）：把落库的最终消息就地并入。
+        // 这一步是"服务端有结果、前端一个事件都没收到"最直接的补救。
+        const res = await sessionsApi.getSession(sessionId)
+        const cur = sessionStates.value[sessionId]
+        if (cur && !cur.streaming && res.messages) mergeServerMessages(cur, res.messages)
+        clearSubmitPending(sessionId, localId)
+        syncQueuedFromServer(sessionId, running.queued, running.active_id, running.active_started_at)
+        refreshSessionEntry(sessionId)
+        return
+      }
+      // 服务端还有活：补挂监听，让后续事件有承接者；占位继续保留到
+      // stream_started 到达（syncQueuedFromServer 会把它对齐成执行中）。
+      syncQueuedFromServer(sessionId, running.queued, running.active_id, running.active_started_at)
+      // 连接对象还在却在整个确认窗口里没有任何事件（含 5s 一次的心跳）：
+      // 它已经半死，服务端那侧的 sink 多半已摘。先拆掉再补挂，否则
+      // ensureStreamListener 会因为"已有连接"直接返回，事件依旧无人承接。
+      const live = sessionEventSources.value[sessionId]
+      const last = sessionLastEventAt.get(sessionId) || 0
+      if (live && Date.now() - last > SUBMIT_CONFIRM_TIMEOUT_MS) {
+        live.close()
+        sessionEventSources.value = { ...sessionEventSources.value, [sessionId]: null }
+      }
+      ensureStreamListener(sessionId)
+      clearSubmitPending(sessionId, localId)
+    } catch {
+      // 网络暂不可达：交给既有排队态看门狗继续兜底，本轮不重复挂定时器。
+      clearSubmitPending(sessionId, localId)
+    }
+  }
+
+  function scheduleSubmitConfirm(sessionId: string, localId: string, content: string): void {
+    const prev = sessionSubmitConfirmTimers.get(sessionId)
+    if (prev) clearTimeout(prev)
+    sessionPendingSubmits.set(sessionId, { localId, content, at: Date.now() })
+    const t = setTimeout(() => {
+      sessionSubmitConfirmTimers.delete(sessionId)
+      void confirmPendingSubmit(sessionId, localId)
+    }, SUBMIT_CONFIRM_TIMEOUT_MS)
+    sessionSubmitConfirmTimers.set(sessionId, t)
+  }
   // 队列看门狗定时器：done 之后服务端仍有排队消息时，轮询 /running 直到
   // 下一条被真正认领（或确认排空），见 scheduleQueueWatchdog。
   const sessionQueueWatchdogs = ref<Record<string, ReturnType<typeof setTimeout> | null>>({})
@@ -1667,7 +1760,21 @@ export const useChatStore = defineStore('chat', () => {
 
     // 1) 移除服务端已不存在的本地项（本地占位 local_* 除外：它还没被认领，
     //    服务端可能尚未处理到；但若队列已空且没有回合在跑，也要清掉）。
+    //
+    //    提交响应还在飞行中时，/running 的空快照并不代表"提交失败"：消息可能
+    //    下一刻才入队，或刚被 worker 认领执行完。此时删掉占位，随后的
+    //    stream_started 找不到本地镜像、用户气泡也来不及固化，界面上就是
+    //    "点了发送、像没发送过一样"。保护窗口内一律留着，由提交确认定时器
+    //    或服务端回执来收敛。
+    const pendingSubmit = sessionPendingSubmits.get(sessionId)
+    const pendingFresh = !!pendingSubmit && Date.now() - pendingSubmit!.at < 30000
     state.queued = state.queued.filter(q => {
+      // 提交确认窗口内，无论占位还是已被服务端回执改名成正式 turnId，都先
+      // 留着：/running 的空快照不代表提交失败，删了就再也没机会固化用户气泡。
+      if (pendingFresh && (q.turnId === pendingSubmit!.localId
+        || (pendingSubmit!.content !== '' && q.content === pendingSubmit!.content))) {
+        return true
+      }
       if (q.turnId.startsWith('local_')) {
         // 本地占位：服务端队列为空且无活跃回合 → 说明提交失败或已执行完
         return !(serverQueued.length === 0 && !activeId)
@@ -1845,6 +1952,9 @@ export const useChatStore = defineStore('chat', () => {
     // 附件跟随排队项展示，保证本地不丢缩略图（服务端落库时同样带上引用）。
     const pendingFiles = attachments && attachments.length ? attachments : files
     if (pendingFiles?.length) queuedAttachments.set(localId, pendingFiles)
+    // 提交确认：stream_started 之前所有恢复机制都不覆盖这段状态，必须在
+    // 这里登记，否则提交流半死时界面会永久停在"什么都没有"。
+    scheduleSubmitConfirm(sessionId, localId, content)
 
     if (!state.streaming) {
       // 空闲提交：清空上一轮流式残留，让本回合从干净状态开始。
@@ -1884,6 +1994,17 @@ export const useChatStore = defineStore('chat', () => {
         // 这条流上回 queued 事件——因此必须用返回的 id 手动替换本地占位，
         // 否则 local_* 占位永远变不回真实 turnId，留下"幽灵排队气泡"。
         const resp = await sessionsApi.submitMessage(sessionId, content, images, files, imageUrls, imageNames, retryOf, references)
+        // 服务端回报"本回合没有 SSE 监听者"：当前这条连接对象即使还挂着，
+        // 也收不到 worker 广播的任何事件（它们只会走无人监听兜底落库）。
+        // 拆掉半死连接并立刻补挂附着流，位点之后的事件由服务端补发。
+        if (resp.stream_required) {
+          const stale = sessionEventSources.value[sessionId]
+          if (stale) {
+            stale.close()
+            sessionEventSources.value = { ...sessionEventSources.value, [sessionId]: null }
+          }
+          ensureStreamListener(sessionId)
+        }
         if (resp.duplicate) {
           // 服务端判定与队列中某条重复：本次提交并入已有项，未新插入。
           // 已有项若是本地排队气泡（弱网重试场景），撤掉刚 push 的占位即可；
@@ -1912,6 +2033,7 @@ export const useChatStore = defineStore('chat', () => {
         attachStreamHandlers(sessionId, eventSource, localId)
       }
     } catch (e) {
+      clearSubmitPending(sessionId, localId)
       // 提交失败：撤掉本地占位，避免留下"永远排队中"的幽灵气泡
       state.queued = state.queued.filter(q => q.turnId !== localId)
       queuedAttachments.delete(localId)
@@ -1987,8 +2109,25 @@ export const useChatStore = defineStore('chat', () => {
   function attachStreamHandlers(sessionId: string, eventSource: sessionsApi.ChatStream, localId?: string): void {
     const state = getOrCreateSessionState(sessionId)
     let myLocalId = localId || ''
+    // 提交流（localId 非空）在收到服务端第一帧之前，任何断开都只意味着
+    // "这条消息没被接受"，而不是"回合中断需要恢复"。附着/续传流没有本地
+    // 提交，一律按已确认处理，保持原有恢复逻辑不变。
+    let submitConfirmed = !myLocalId
 
     eventSource.onmessage = (event) => {
+        // 只用于区分"消息没发出去"与"回合中断"：服务端给出任何业务帧就
+        // 说明本次提交已被接受，此后断开走断线恢复而不是提交失败。
+        // 心跳（ping）不算——半死连接可能只收得到 ping，本回合的
+        // stream_started/delta 却永远推不过来。
+        // 刻意**不清除**提交确认定时器：connected / queued 只证明消息入了队，
+        // 不证明事件有承接者，12s 的对账窗口必须照常跑完。
+        if (!submitConfirmed) {
+          let isPing = false
+          try {
+            isPing = JSON.parse(event.data)?.type === 'ping'
+          } catch { /* [DONE] 等非 JSON 帧按业务帧处理 */ }
+          if (!isPing) submitConfirmed = true
+        }
         // 位点随每条带 id 的事件推进（心跳/控制帧不带 id，不会推进它）。这里在
         // 连接之外另存一份：连接被浏览器直接丢弃时（切后台、锁屏）不会触发
         // 任何回调，只有这份记录还留着断点，切回前台才能接着续。
@@ -2550,7 +2689,32 @@ export const useChatStore = defineStore('chat', () => {
         }
       }
 
-    eventSource.onerror = () => {
+    eventSource.onerror = (err: unknown) => {
+      if (myLocalId && !submitConfirmed) {
+        // 提交流在服务端给出任何应答前就断了（401 / 网络不可达 / 入队前
+        // 返回错误）：消息根本没发出去。此前这里会静默进入"断线恢复"，
+        // 而 st.streaming 还是 false，恢复逻辑第一行就 return；本地占位
+        // 稍后被 /running 的空快照删掉 —— 用户看到的就是"发送了，然后
+        // 什么都没有，好像没发送过一样"。现在明确报错并撤掉占位。
+        const st = sessionStates.value[sessionId]
+        if (st) {
+          st.queued = st.queued.filter(q => q.turnId !== myLocalId)
+          queuedAttachments.delete(myLocalId)
+        }
+        clearSubmitPending(sessionId, myLocalId)
+        // 这条提交流已经死了，必须从表里摘掉：否则用户"再发一遍"时
+        // sendMessage 仍会认为已有连接而复用它走 /messages，撞在同一条
+        // 死连接上，看起来就是"重发也没用"。摘掉后重发会重新建流并登记
+        // 新的 sink，通常一次就能成功。
+        const dead = sessionEventSources.value[sessionId]
+        if (dead) {
+          dead.close()
+          sessionEventSources.value = { ...sessionEventSources.value, [sessionId]: null }
+        }
+        const detail = err instanceof Error ? err.message : String(err || 'unknown error')
+        error.value = { message: 'Failed to send message: ' + detail }
+        return
+      }
       if (sessionFlushTimers.value[sessionId]) {
         clearTimeout(sessionFlushTimers.value[sessionId]!)
         sessionFlushTimers.value = { ...sessionFlushTimers.value, [sessionId]: null }

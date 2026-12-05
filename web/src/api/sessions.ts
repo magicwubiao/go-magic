@@ -902,10 +902,14 @@ export async function submitMessage(
   imageNames?: string[],
   retryOf?: string,
   references?: ChatFileRef[],
-): Promise<{ id: string; queued: boolean; duplicate: boolean }> {
+): Promise<{ id: string; queued: boolean; duplicate: boolean; stream_required?: boolean }> {
   const slimFiles = files?.map(f => ({ name: f.name, filename: f.filename, url: f.url }))
   return request(`/sessions/${encodeURIComponent(sessionId)}/messages`, {
     method: 'POST',
+    // 入队接口绝不能自动重试：第一次请求可能已在服务端入队、只是响应丢了，
+    // 重试会把同一条消息再提交一次（此时原项多半已被 worker 认领、不在查重
+    // 范围内），结果就是"发一次、模型答两次"。失败交给上层明确提示用户重发。
+    retries: 0,
     body: JSON.stringify({
       content,
       images,
