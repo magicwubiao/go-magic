@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,60 @@ func TestLevenshtein(t *testing.T) {
 		if got := levenshtein(in[0], in[1]); got != want {
 			t.Errorf("levenshtein(%q,%q)=%d want %d", in[0], in[1], got, want)
 		}
+	}
+}
+
+// TestSuggestToolNamesRunShellCommand 回归：模型反复把 shell 工具叫成
+// run_shell_command，它和 execute_command 编辑距离 8 超出模糊匹配阈值，
+// 必须有别名表兜住，否则报错里连 "Did you mean" 都没有。
+func TestSuggestToolNamesRunShellCommand(t *testing.T) {
+	registered := []string{"execute_command", "read_file"}
+	got := suggestToolNames("run_shell_command", registered)
+	if len(got) != 1 || got[0] != "execute_command" {
+		t.Fatalf("run_shell_command should suggest execute_command, got %v", got)
+	}
+}
+
+func TestResolveToolName(t *testing.T) {
+	registered := map[string]bool{"execute_command": true, "file_edit": true}
+	isReg := func(n string) bool { return registered[n] }
+
+	if got := resolveToolName("execute_command", isReg); got != "execute_command" {
+		t.Fatalf("registered name should stay unchanged, got %q", got)
+	}
+	if got := resolveToolName("run_shell_command", isReg); got != "execute_command" {
+		t.Fatalf("run_shell_command should resolve to execute_command, got %q", got)
+	}
+	if got := resolveToolName("Run-Shell-Command", isReg); got != "execute_command" {
+		t.Fatalf("normalized alias should resolve, got %q", got)
+	}
+	if got := resolveToolName("str_replace_editor", isReg); got != "" {
+		t.Fatalf("alias with incompatible args must not auto-dispatch, got %q", got)
+	}
+	if got := resolveToolName("zzz_unknown", isReg); got != "" {
+		t.Fatalf("unknown name should resolve to empty, got %q", got)
+	}
+}
+
+type aliasStubTool struct{ *BaseTool }
+
+func (aliasStubTool) Execute(ctx context.Context, params map[string]interface{}) (interface{}, error) {
+	return "ok", nil
+}
+
+func TestRegistryResolveAndExecuteAlias(t *testing.T) {
+	r := NewRegistry()
+	r.Register(aliasStubTool{NewBaseTool("execute_command", "stub shell tool for alias test", nil)})
+
+	if got := r.ResolveToolName("run_shell_command"); got != "execute_command" {
+		t.Fatalf("ResolveToolName(run_shell_command) = %q, want execute_command", got)
+	}
+	// 直接走 Registry.Execute 也要能纠正别名
+	res, err := r.Execute(context.Background(), "run_shell_command", map[string]interface{}{"command": "echo hi"})
+	if err != nil {
+		t.Fatalf("Execute with alias should succeed, got %v", err)
+	}
+	if res != "ok" {
+		t.Fatalf("unexpected result: %v", res)
 	}
 }

@@ -524,6 +524,18 @@ func (r *Registry) Get(name string) (Tool, error) {
 	return t, nil
 }
 
+// ResolveToolName 把模型可能叫错的工具名解析为实际要执行的已注册工具名。
+// 名字本身已注册时原样返回；命中确定性别名（如 run_shell_command → execute_command）
+// 时返回目标名；无法解析时返回空串。仅用于调用前纠正名字，不改变 Get 的严格语义。
+func (r *Registry) ResolveToolName(name string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return resolveToolName(name, func(n string) bool {
+		_, ok := r.tools[n]
+		return ok
+	})
+}
+
 // List 返回所有已注册的工具名称
 func (r *Registry) List() []string {
 	r.mu.RLock()
@@ -654,6 +666,10 @@ func (r *Registry) ListAvailable() []Tool {
 
 // Execute 执行工具
 func (r *Registry) Execute(ctx context.Context, name string, args map[string]interface{}) (interface{}, error) {
+	// 调用方（agent）已在审批前纠正过别名；这里再兜一层，覆盖直接调用 Registry 的场景。
+	if resolved := r.ResolveToolName(name); resolved != "" && resolved != name {
+		name = resolved
+	}
 	t, err := r.Get(name)
 	if err != nil {
 		return nil, err

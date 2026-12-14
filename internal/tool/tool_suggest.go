@@ -17,6 +17,48 @@ var toolNameAliases = map[string]string{
 	"write":              "write_file",
 	"shell":              "execute_command",
 	"bash":               "execute_command",
+	// 其它 agent 框架常见的 shell 工具名，模型容易串用（实测反复出现
+	// run_shell_command → 0ms tool not found，且编辑距离太远给不出提示）。
+	"run_shell_command": "execute_command",
+	"run_terminal_cmd":  "execute_command",
+	"execute_shell":     "execute_command",
+	"shell_command":     "execute_command",
+	"execute_bash":      "execute_command",
+}
+
+// autoDispatchAliases 是 toolNameAliases 中「参数形状与目标工具兼容、可在派发前
+// 直接改名执行」的子集。其余别名只用于报错里的 "Did you mean ...?" 提示——
+// 例如 str_replace_editor 的参数约定（command: view/create/str_replace）与
+// file_edit 完全不同，擅自改名执行只会把「工具名错」变成更难懂的「参数错」。
+var autoDispatchAliases = map[string]string{
+	"shell":             "execute_command",
+	"bash":              "execute_command",
+	"run_shell_command": "execute_command",
+	"run_terminal_cmd":  "execute_command",
+	"execute_shell":     "execute_command",
+	"shell_command":     "execute_command",
+	"execute_bash":      "execute_command",
+}
+
+// resolveToolName 把模型误用的工具名解析为实际可执行的已注册工具名：
+//   - name 本身已注册 → 原样返回（规范化大小写/分隔符后命中亦视为已注册）
+//   - 命中 autoDispatchAliases 且目标已注册 → 返回目标名
+//   - 其它情况（含只在提示表里的别名）返回空串
+func resolveToolName(name string, isRegistered func(string) bool) string {
+	if name == "" {
+		return ""
+	}
+	if isRegistered(name) {
+		return name
+	}
+	norm := normalizeToolName(name)
+	if norm != name && isRegistered(norm) {
+		return norm
+	}
+	if target, ok := autoDispatchAliases[norm]; ok && isRegistered(target) {
+		return target
+	}
+	return ""
 }
 
 // levenshtein 计算两个字符串的编辑距离（按 rune）。

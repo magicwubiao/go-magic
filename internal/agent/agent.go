@@ -3944,6 +3944,23 @@ func (a *Agent) executeToolsWithHooks(ctx context.Context, toolCalls []types.Too
 		}
 	}
 
+	// 模型偶尔会按其它 agent 框架的习惯给 shell 工具起名（实测反复用
+	// run_shell_command 调 go-magic 的 execute_command，注册表查不到 → 0ms 报错）。
+	// 必须在分组/审批/事件之前改成真实注册名：否则串行调度、人工确认和界面事件
+	// 都按错名走，工具也必然找不到。只纠正参数形状兼容的确定性别名，不做模糊匹配。
+	if resolver, ok := a.registry.(interface{ ResolveToolName(string) string }); ok {
+		for i := range validToolCalls {
+			rawName := validToolCalls[i].GetToolName()
+			resolved := resolver.ResolveToolName(rawName)
+			if resolved == "" || resolved == rawName {
+				continue
+			}
+			log.Infof("[TOOL] tool name %q resolved to registered tool %q", rawName, resolved)
+			validToolCalls[i].Name = resolved
+			validToolCalls[i].Function.Name = resolved
+		}
+	}
+
 	groups := a.groupToolsForExecution(validToolCalls)
 
 	for _, group := range groups {
