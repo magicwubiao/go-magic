@@ -78,12 +78,72 @@ func (l *loginRateLimiter) reset(ip string) {
 	l.mu.Unlock()
 }
 
+// sessionCookieName 承载 web 会话 token 的 Cookie 名。
+//
+// 为什么需要 Cookie（而不是只靠前端 localStorage）：localStorage 按 origin
+// 隔离，而 origin 含端口。桌面外壳每次启动都会重新拉起后端，端口在 5000/5001/
+// 5002/随机高位之间浮动；一旦漂移，浏览器/WebView2 就会去一个新 origin 下找
+// auth_token，旧的登录态读不到，用户被迫每次重新输密码。Cookie 按 domain 存储、
+// **不区分端口**，且随每个请求自动携带，是跨端口保持登录态的可靠载体。
+const sessionCookieName = "gomagic_session"
+
+// cookieSessionToken 从 Cookie 里取会话 token。取不到时静默返回空串——Cookie
+// 只是 header 之外的补充通道，缺了它不影响旧的 Bearer 客户端。
+func cookieSessionToken(r *http.Request) string {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	return c.Value
+}
+
+// setSessionCookie 在登录/设置密码成功后下发会话 Cookie。
+//
+//   - HttpOnly：JS 读不到，降低 XSS 窃取会话的风险（前端仍用自己的 localStorage
+//     token 走 header，Cookie 只是并行的可靠通道）。
+//   - SameSite=Lax：阻断跨站 POST 携带 Cookie 的 CSRF；本站 127.0.0.1 的同源请求
+//     不受影响。
+//   - 不能设 Secure：本地 http://127.0.0.1 下 Secure Cookie 不会被发送。
+//   - MaxAge 跟随会话 TTL：remember=true 30 天，否则 12 小时——与服务端
+//     sessions.create 的判定一致，避免 Cookie 比会话本身更长寿。
+func setSessionCookie(w http.ResponseWriter, token string, remember bool) {
+	ttl := sessionTTLShort
+	if remember {
+		ttl = sessionTTLLong
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int(ttl.Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// clearSessionCookie 在登出时失效 Cookie（与服务端 revoke 配套）。
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
 // bearerToken extracts the session token from the standard auth headers.
 //
 // 只认请求头。查询参数里的 token 曾是历史遗留通道，现已移除：登录凭据出现在
 // URL 里会被浏览器历史、Referer 头、反向代理日志记录，而且同一串凭据能打开
 // 全部受保护接口。需要「浏览器发不出请求头」的场景（<img src>、<a href>、
 // EventSource）改用作用域受限的签名票据，见 fs_ticket.go。
+//
+// 注意：Cookie 通道不在这里读，而是在 authorized() 里与 header 分别校验。
+// 原因是 header 里的 token 可能来自旧 origin 残留的 localStorage（已失效），
+// 若 bearerToken 优先返回它、这里又不再回退 Cookie，就会把「Cookie 有效但
+// header 陈旧」的合法请求误判为未认证。
 func bearerToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
@@ -111,7 +171,13 @@ func (s *Server) authorized(r *http.Request) bool {
 	}
 
 	// 1) Live session token (modern, supports logout/expiry).
+	// header 与 Cookie 都试一遍：桌面外壳端口漂移后，header 里的 token 可能
+	// 来自旧 origin 残留的 localStorage（已失效），此时 Cookie 里那份随端口
+	// 无关、自动携带的会话才是有效的登录态。任一命中即放行。
 	if st := bearerToken(r); s.sessions.validate(st) {
+		return true
+	}
+	if st := cookieSessionToken(r); s.sessions.validate(st) {
 		return true
 	}
 
@@ -194,6 +260,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"failed to create session"}`, http.StatusInternalServerError)
 		return
 	}
+	// 同时下发 Cookie：前端仍拿 token 存 localStorage 走 header，但 Cookie 是
+	// port-agnostic 的并行通道，桌面外壳端口漂移后仍能自动带上、保持登录。
+	setSessionCookie(w, sessionToken, req.Remember)
 
 	jsonResponse(w, map[string]interface{}{
 		"ok":    true,
@@ -262,6 +331,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"failed to create session"}`, http.StatusInternalServerError)
 		return
 	}
+	setSessionCookie(w, sessionToken, true)
 	jsonResponse(w, map[string]interface{}{
 		"ok":    true,
 		"token": sessionToken,
@@ -279,6 +349,7 @@ func (s *Server) handleAuthReset(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate every live session.
 	s.sessions.revokeAll()
+	clearSessionCookie(w)
 
 	jsonResponse(w, map[string]bool{"ok": true})
 }
@@ -291,6 +362,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		tok = strings.TrimSpace(r.Header.Get("X-Magic-Session-Token"))
 	}
 	s.sessions.revoke(tok)
+	clearSessionCookie(w)
 	jsonResponse(w, map[string]bool{"ok": true})
 }
 

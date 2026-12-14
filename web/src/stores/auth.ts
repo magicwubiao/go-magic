@@ -26,8 +26,13 @@ export const useAuthStore = defineStore('auth', () => {
   const configured = ref(false)
   const loading = ref(false)
   const errorCode = ref<AuthErrorCode | null>(null)
+  // 服务端确认的会话有效态。与本地 token 分开：桌面外壳端口漂移后，新 origin
+  // 下 localStorage 为空、本地 token 读不到，但后端下发的 Cookie 仍有效——
+  // checkStatus 用服务端的 authenticated 填这个字段，isAuthenticated 才能如实
+  // 反映"已登录"，不再被空 localStorage 误判为未登录。
+  const serverAuthenticated = ref(false)
 
-  const isAuthenticated = computed(() => !!token.value)
+  const isAuthenticated = computed(() => !!token.value || serverAuthenticated.value)
 
   /**
    * 拉取服务端认证状态。
@@ -42,12 +47,14 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const status = await authApi.getAuthStatus()
       configured.value = status.configured
+      serverAuthenticated.value = status.authenticated === true
       if ((!status.configured || status.authenticated === false) && token.value) {
         token.value = null
         setAuthToken(null)
       }
     } catch {
       configured.value = false
+      serverAuthenticated.value = false
     }
   }
 

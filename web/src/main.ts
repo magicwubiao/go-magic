@@ -102,22 +102,22 @@ router.beforeEach(async (to) => {
       return true
     }
 
-    // Auth configured → check token
-    const token = getAuthToken()
-    if (!token) {
-      // No token → must login
-      if (to.path !== '/login') {
-        return { path: '/login' }
+    // 服务端确认会话有效 → 直接放行，这是最权威的判定。
+    //
+    // 关键：不能先要求"本地必须有 token"再看服务端。桌面外壳每次启动会重新
+    // 拉起后端、端口可能漂移（5000→5001…），而 localStorage 按 origin(含端口)
+    // 隔离——漂移后新 origin 下 localStorage 为空，旧的 auth_token 读不到。
+    // 登录态此时由后端下发的 Cookie 承载（按 domain 存储、不区分端口、随同源
+    // 请求自动携带）；服务端校验 Cookie 后 authenticated=true。若这里仍以
+    // "本地无 token"为由踢去登录页，Cookie 就白发了，用户还是每次都要重登。
+    if (status.authenticated === true) {
+      if (to.path === '/login') {
+        return { path: '/' }
       }
       return true
     }
 
-    // 有 token 不等于会话有效（过期 / 被吊销 / 服务端换了 magic home / 升级后
-    // 会话存储重建）。必须由服务端确认，否则会带着死凭据进主界面，十几个并发
-    // 请求全部 401，错误提示就落在认证页上了——即"有时出现弹窗错误"。
-    //
-    // 只在明确 false 时拦：老后端没有 authenticated 字段（新旧混装）时退回旧行为，
-    // 否则会把已登录用户永远挡在登录页。
+    // 明确 false：会话过期 / 被吊销 / 换了 magic home。清掉本地残留 token。
     if (status.authenticated === false) {
       setAuthToken(null)
       if (to.path !== '/login') {
@@ -126,8 +126,16 @@ router.beforeEach(async (to) => {
       return true
     }
 
-    // Has a valid session → allow all routes
-    // If on login page, redirect to main
+    // 老后端没有 authenticated 字段（新旧混装）：退回"本地有没有 token"的旧行为，
+    // 不能把已登录用户永远挡在登录页。
+    const token = getAuthToken()
+    if (!token) {
+      if (to.path !== '/login') {
+        return { path: '/login' }
+      }
+      return true
+    }
+
     if (to.path === '/login') {
       return { path: '/' }
     }

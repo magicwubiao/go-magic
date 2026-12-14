@@ -88,6 +88,86 @@ func TestAuthStatusAuthenticated(t *testing.T) {
 	}
 }
 
+// 桌面外壳端口漂移后，新 origin 下 localStorage 为空、header 里没有 token，
+// 但后端下发的 Cookie 仍随同源请求自动携带。此时必须凭 Cookie 认定会话有效，
+// 否则用户每次开 desktop 都被踢回登录页（端口漂移是 desktop 的常态）。
+func TestAuthStatusViaCookie(t *testing.T) {
+	const legacyHash = "legacy-bcrypt-or-sha256-hash"
+	s := &Server{authToken: legacyHash, sessions: newWebSessionManager()}
+	live := s.sessions.create(true)
+
+	cases := []struct {
+		name   string
+		cookie string
+		header string
+		want   bool
+	}{
+		{name: "无凭据", want: false},
+		{name: "有效会话 Cookie，无 header", cookie: live, want: true},
+		{name: "Cookie 有效但 header 是失效的旧 token", cookie: live, header: "Bearer stale-from-old-origin", want: true},
+		{name: "陈旧/伪造 Cookie", cookie: "deadbeefdeadbeef", want: false},
+		{name: "header 有效、Cookie 无效", cookie: "garbage", header: "Bearer " + live, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/auth/status", nil)
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.cookie})
+			}
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+
+			if got := s.authorized(req); got != tc.want {
+				t.Errorf("authorized() = %v, want %v", got, tc.want)
+			}
+			rec := httptest.NewRecorder()
+			s.handleAuthStatus(rec, req)
+			if body := decodeStatus(t, rec); body.Authenticated != tc.want {
+				t.Errorf("authenticated = %v, want %v", body.Authenticated, tc.want)
+			}
+		})
+	}
+}
+
+// setSessionCookie / clearSessionCookie 的属性必须正确：HttpOnly、SameSite=Lax、
+// Path=/，且不能带 Secure（本地 http://127.0.0.1 下 Secure Cookie 不会发送）。
+func TestSessionCookieAttributes(t *testing.T) {
+	rec := httptest.NewRecorder()
+	setSessionCookie(rec, "tok", true)
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("cookies = %d, want 1", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != sessionCookieName || c.Value != "tok" {
+		t.Errorf("cookie = %s=%s", c.Name, c.Value)
+	}
+	if !c.HttpOnly {
+		t.Error("cookie 必须 HttpOnly")
+	}
+	if c.SameSite != http.SameSiteLaxMode {
+		t.Errorf("SameSite = %v, want Lax", c.SameSite)
+	}
+	if c.Path != "/" {
+		t.Errorf("Path = %q, want /", c.Path)
+	}
+	if c.Secure {
+		t.Error("本地 http 下不能设 Secure，否则 Cookie 不会发送")
+	}
+	if c.MaxAge != int(sessionTTLLong.Seconds()) {
+		t.Errorf("remember=true MaxAge = %d, want %d", c.MaxAge, int(sessionTTLLong.Seconds()))
+	}
+
+	rec2 := httptest.NewRecorder()
+	clearSessionCookie(rec2)
+	c2 := rec2.Result().Cookies()
+	if len(c2) != 1 || c2[0].MaxAge >= 0 {
+		t.Errorf("clearSessionCookie 应下发 MaxAge<0 的删除 Cookie, got %+v", c2)
+	}
+}
+
 // 会话被吊销（改密码 / 重置认证）之后，上一批 token 必须立刻变成
 // authenticated=false —— 这正是用户"有时候出现弹窗错误"的触发条件。
 func TestAuthStatusAfterRevokeAll(t *testing.T) {
