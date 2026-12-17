@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -220,6 +222,7 @@ type Server struct {
 	// 未兑换的一次性配对码。全部只在内存里，重启即失效。
 	pairMu         sync.Mutex
 	accessPort     int
+	accessHost     string
 	pairingEnabled bool
 	pairTokens     map[string]time.Time
 
@@ -2098,7 +2101,11 @@ func (s *Server) buildRouter() *http.ServeMux {
 	return mux
 }
 
-func (s *Server) Start(port int) error {
+func (s *Server) Start(port int) error { return s.StartOn("", port) }
+
+// StartOn 在 host 上监听 port。host 为空表示所有网卡（原有行为）；
+// 传入回环地址（如 127.0.0.1）时仅本机可访问，局域网扫码接入随之不可用。
+func (s *Server) StartOn(host string, port int) error {
 	mux := s.buildRouter()
 	s.startupTrace.mark("router built")
 
@@ -2106,10 +2113,15 @@ func (s *Server) Start(port int) error {
 	// 请求只会在这之后进来。
 	s.pairMu.Lock()
 	s.accessPort = port
+	s.accessHost = host
 	s.pairMu.Unlock()
 
-	addr := fmt.Sprintf(":%d", port)
-	fmt.Printf("[server] Magic Agent Dashboard starting on http://localhost:%d\n", port)
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	displayHost := host
+	if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
+		displayHost = "localhost"
+	}
+	fmt.Printf("[server] Magic Agent Dashboard starting on http://%s:%d\n", displayHost, port)
 
 	srv := &http.Server{
 		Addr:        addr,

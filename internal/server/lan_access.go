@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -90,7 +91,12 @@ func pickLanIP(addrs []net.Addr) string {
 func (s *Server) accessBaseURL() string {
 	s.pairMu.Lock()
 	port := s.accessPort
+	host := s.accessHost
 	s.pairMu.Unlock()
+	// 只监听回环地址时局域网根本连不上，不返回扫码地址（前端据此隐藏入口）。
+	if isLoopbackBindHost(host) {
+		return ""
+	}
 	ip := lanIPv4()
 	if ip == "" {
 		return ""
@@ -99,6 +105,20 @@ func (s *Server) accessBaseURL() string {
 		return fmt.Sprintf("http://%s:%d", ip, port)
 	}
 	return fmt.Sprintf("http://%s", ip)
+}
+
+// isLoopbackBindHost 判断监听地址是否只绑定回环接口（空表示所有网卡）。
+func isLoopbackBindHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return false
+	}
+	h = strings.Trim(h, "[]")
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // pairingEnabledLocked 读取开关状态。调用方必须已持有 pairMu。

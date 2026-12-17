@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,12 +19,14 @@ import (
 
 var (
 	serverPort        int
+	serverHost        string
 	serverOpenBrowser bool
 )
 
 func init() {
 	rootCmd.AddCommand(serverCmd)
 	serverCmd.Flags().IntVar(&serverPort, "port", 5000, "Server port")
+	serverCmd.Flags().StringVar(&serverHost, "host", "", "Address to listen on (default all interfaces; e.g. 127.0.0.1 for loopback only)")
 	serverCmd.Flags().BoolVar(&serverOpenBrowser, "open", false, "Open browser after starting")
 }
 
@@ -66,7 +71,25 @@ var serverCmd = &cobra.Command{
 			os.Exit(0)
 		}()
 
-		fmt.Printf("Starting server on http://localhost:%d\n", serverPort)
+		// 由桌面外壳托管时（GOMAGIC_EXIT_ON_STDIN_EOF=1）：stdin 读到 EOF 说明
+		// 父进程关闭了管道或已崩溃退出，优雅停止并退出，避免留下孤儿后端。
+		if os.Getenv("GOMAGIC_EXIT_ON_STDIN_EOF") == "1" {
+			go func() {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				fmt.Println("stdin closed by parent, shutting down...")
+				if srv != nil {
+					srv.Stop()
+				}
+				time.Sleep(300 * time.Millisecond)
+				os.Exit(0)
+			}()
+		}
+
+		displayHost := serverHost
+		if displayHost == "" || displayHost == "0.0.0.0" || displayHost == "::" {
+			displayHost = "localhost"
+		}
+		fmt.Printf("Starting server on http://%s:%d\n", displayHost, serverPort)
 		fmt.Println()
 		fmt.Println("Dashboard features:")
 		fmt.Println("  - Chat interface")
@@ -79,7 +102,7 @@ var serverCmd = &cobra.Command{
 		// Start server in goroutine
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- srv.Start(serverPort)
+			errCh <- srv.StartOn(serverHost, serverPort)
 		}()
 
 		// Open browser if requested
@@ -91,7 +114,7 @@ var serverCmd = &cobra.Command{
 		}
 
 		// Wait for server error (signal handled by goroutine above)
-		if err := <-errCh; err != nil {
+		if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(os.Stderr, "Server error: %v\n", err)
 			os.Exit(1)
 		}
