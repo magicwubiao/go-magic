@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -270,8 +271,28 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// isLoopbackRequest 判断请求是否来自本机回环地址（只看 TCP 对端 RemoteAddr，
+// 不信任可伪造的 X-Forwarded-For / X-Real-IP）。
+func isLoopbackRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // handleAuthSetup creates the initial password and immediately logs the caller in.
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	// 桌面外壳托管时（GO_MAGIC_DESKTOP_SHELL=1）后端默认监听所有网卡以支持手机扫码，
+	// 首次初始化必须只允许本机回环发起，避免同网段主机抢先设置管理员密码。
+	// 桌面窗口始终从 127.0.0.1 加载，因此不影响正常初始化流程；服务器部署不设该变量。
+	if os.Getenv("GO_MAGIC_DESKTOP_SHELL") == "1" && !isLoopbackRequest(r) {
+		jsonError(w, http.StatusForbidden, "initial setup is only allowed from localhost")
+		return
+	}
+
 	ip := clientIP(r)
 	if !s.loginLimiter.allow(ip) {
 		w.Header().Set("Content-Type", "application/json")
