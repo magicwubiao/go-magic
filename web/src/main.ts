@@ -90,6 +90,25 @@ const router = createRouter({
 })
 
 // Auth route guard
+// 登录回跳目标只接受站内 hash 路径（/ 开头、非 //、非 /login），
+// 防止 ?redirect=//evil.com 这类开放跳转。
+function safeRedirect(raw: unknown): string {
+  if (typeof raw !== 'string') return '/'
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/login')) return '/'
+  return raw
+}
+
+// 跳登录页时带上当前位置，登录成功后回到原页面而不是一律回首页。
+// /login 自身和根路径不记（根路径 redirect 无意义）。
+function loginLocation(to: { path: string; fullPath: string }, expired = false) {
+  const query: Record<string, string> = {}
+  if (to.path !== '/' && to.path !== '/login' && to.fullPath) {
+    query.redirect = to.fullPath
+  }
+  if (expired) query.expired = '1'
+  return { path: '/login', query }
+}
+
 router.beforeEach(async (to) => {
   try {
     const status = await getAuthStatus()
@@ -97,7 +116,7 @@ router.beforeEach(async (to) => {
     // Auth not configured → always go to /login (setup page)
     if (!status.configured) {
       if (to.path !== '/login') {
-        return { path: '/login' }
+        return loginLocation(to)
       }
       return true
     }
@@ -112,16 +131,18 @@ router.beforeEach(async (to) => {
     // "本地无 token"为由踢去登录页，Cookie 就白发了，用户还是每次都要重登。
     if (status.authenticated === true) {
       if (to.path === '/login') {
-        return { path: '/' }
+        // 已登录访问登录页（如从过期回跳链接刷新）→ 回到 redirect 指向的页面
+        return safeRedirect(to.query.redirect)
       }
       return true
     }
 
     // 明确 false：会话过期 / 被吊销 / 换了 magic home。清掉本地残留 token。
     if (status.authenticated === false) {
+      const hadToken = !!getAuthToken()
       setAuthToken(null)
       if (to.path !== '/login') {
-        return { path: '/login' }
+        return loginLocation(to, hadToken)
       }
       return true
     }
@@ -131,13 +152,13 @@ router.beforeEach(async (to) => {
     const token = getAuthToken()
     if (!token) {
       if (to.path !== '/login') {
-        return { path: '/login' }
+        return loginLocation(to)
       }
       return true
     }
 
     if (to.path === '/login') {
-      return { path: '/' }
+      return safeRedirect(to.query.redirect)
     }
     return true
   } catch {

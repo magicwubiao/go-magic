@@ -4,6 +4,9 @@
       <locale-switch light />
     </div>
     <n-card class="auth-card" :title="authStore.configured ? t('auth.login') : t('auth.setPassword')">
+      <n-alert v-if="expiredNotice && !alertText" type="warning" style="margin-bottom: 16px;">
+        {{ t('auth.sessionExpired') }}
+      </n-alert>
       <n-alert v-if="alertText" type="error" style="margin-bottom: 16px;" closable @close="clearError">
         {{ alertText }}
       </n-alert>
@@ -103,6 +106,18 @@ function errorTextFor(code: AuthErrorCode): string {
 const alertText = computed(() =>
   localError.value || (authStore.errorCode ? errorTextFor(authStore.errorCode) : ''))
 
+// 会话过期 / 被 401 踢回时带 ?expired=1，给用户一个明确的原因。
+const expiredNotice = computed(() => route.query.expired === '1')
+
+// 登录成功后的落点：redirect 只接受站内 hash 路径，防止开放跳转。
+function postLoginTarget(): string {
+  const r = route.query.redirect
+  if (typeof r === 'string' && r.startsWith('/') && !r.startsWith('//') && !r.startsWith('/login')) {
+    return r
+  }
+  return '/'
+}
+
 function clearError(): void {
   localError.value = ''
   authStore.clearError()
@@ -119,7 +134,7 @@ onMounted(async () => {
       authStore.token = res.token
       setAuthToken(res.token)
       message.success(t('auth.loginSuccess'))
-      router.replace('/')
+      router.replace(postLoginTarget())
       return
     } catch {
       localError.value = t('auth.pairInvalid')
@@ -128,7 +143,7 @@ onMounted(async () => {
   }
   await authStore.checkStatus()
   if (authStore.isAuthenticated) {
-    router.replace('/')
+    router.replace(postLoginTarget())
   }
 })
 
@@ -148,7 +163,7 @@ async function handleSubmit(): Promise<void> {
   if (success) {
     password.value = ''
     message.success(t('auth.loginSuccess'))
-    router.push('/')
+    router.replace(postLoginTarget())
   }
 }
 </script>

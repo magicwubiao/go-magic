@@ -67,7 +67,7 @@
           </n-button>
         </n-dropdown>
         <!-- 新建聊天（移动端隐藏：顶栏工具条上已有 + 按钮，避免重复入口） -->
-        <n-button v-show="!isMobile" type="primary" class="new-chat-btn" @click="createSession" size="small">
+        <n-button v-show="!isMobile" type="primary" class="new-chat-btn" @click="createSession" size="small" :title="t('chat.newSession')" :aria-label="t('chat.newSession')">
           <template #icon>
             <n-icon><AddOutline /></n-icon>
           </template>
@@ -587,7 +587,12 @@
       </div>
 
       <!-- 底部固定审批栏：待审批命令始终可见可操作，不随对话滚动。 -->
-      <div v-if="chatStore.pendingApprovals.length > 0" class="approval-bar">
+      <div v-if="chatStore.pendingApprovals.length > 0" ref="approvalBar" class="approval-bar">
+        <!-- 快捷键提示：A/D 只在鼠标悬停审批栏或焦点在栏内时生效（见 handleApprovalKeydown），
+             提示放在栏顶让用户知道"指向这里再按"这条约束。 -->
+        <div v-if="chatStore.activePendingApprovals.length > 0" class="approval-bar-hint">
+          {{ t('approval.pending.shortcutHint') }}
+        </div>
         <div class="approval-bar-list">
           <ChatApprovalCard
             v-for="approval in chatStore.pendingApprovals"
@@ -5031,14 +5036,27 @@ watch(() => chatStore.activeSessionId, () => {
   scrollToBottom('auto')
 })
 
-// 审批快捷键：A=批准首个待审批，D=拒绝首个待审批。输入框聚焦时不响应。
+// 审批快捷键：A=批准首个待审批，D=拒绝首个待审批。
+// 审批是高风险动作，不能"人在聊天页、随手按到 a/d 就批了"：只在
+//   - 焦点不在输入类元素（打字时不能误触发）
+//   - 且鼠标悬停在审批栏上，或焦点落在审批栏内（明确"指向/聚焦这条审批"）
+//   - 且没有按修饰键、不是长按重复
+// 时才生效。栏顶有可见提示（.approval-bar-hint）。
+const approvalBar = ref<HTMLElement | null>(null)
+
 function handleApprovalKeydown(e: KeyboardEvent) {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
   const target = e.target as HTMLElement
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
     return
   }
   const pending = chatStore.activePendingApprovals
   if (pending.length === 0) return
+  const bar = approvalBar.value
+  if (!bar) return
+  const activeEl = document.activeElement
+  const focusedInside = !!activeEl && bar.contains(activeEl)
+  if (!focusedInside && !bar.matches(':hover')) return
   const key = e.key.toLowerCase()
   if (key === 'a') {
     e.preventDefault()
@@ -6372,6 +6390,17 @@ onActivated(() => {
   margin-right: auto;
 }
 
+/* 快捷键提示：与审批卡片列表同宽、右对齐，弱化到不抢卡片主操作 */
+.approval-bar-hint {
+  max-width: 900px;
+  margin: 0 auto 4px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #a0895f;
+  user-select: none;
+}
+
 .preview-item {
   position: relative;
   display: inline-block;
@@ -7139,6 +7168,10 @@ onActivated(() => {
   .approval-bar {
     background: linear-gradient(180deg, #2a2014 0%, #1e1e1e 100%);
     border-top-color: #4a3818;
+  }
+
+  .approval-bar-hint {
+    color: #8a7550;
   }
 
   .clarify-bar {

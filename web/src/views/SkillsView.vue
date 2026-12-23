@@ -86,7 +86,7 @@
                       <template v-if="skill.source === 'auto'">
                         <n-popconfirm v-if="skill.status === 'pending'" @positive-click="performAction(skill, 'reject')" @click.stop>
                           <template #trigger>
-                            <n-button size="small" quaternary circle>
+                            <n-button size="small" quaternary circle :aria-label="t('skills.rejectConfirm', { name: skill.name })" :title="t('skills.rejectConfirm', { name: skill.name })">
                               <template #icon><n-icon><close-circle-icon /></n-icon></template>
                             </n-button>
                           </template>
@@ -94,7 +94,7 @@
                         </n-popconfirm>
                         <n-popconfirm v-if="skill.status === 'pending'" @positive-click="performAction(skill, 'approve')" @click.stop>
                           <template #trigger>
-                            <n-button size="small" type="success" quaternary circle>
+                            <n-button size="small" type="success" quaternary circle :aria-label="t('skills.approveConfirm', { name: skill.name })" :title="t('skills.approveConfirm', { name: skill.name })">
                               <template #icon><n-icon><checkmark-circle-icon /></n-icon></template>
                             </n-button>
                           </template>
@@ -102,7 +102,7 @@
                         </n-popconfirm>
                         <n-popconfirm v-if="skill.status === 'approved'" @positive-click="performAction(skill, 'archive')" @click.stop>
                           <template #trigger>
-                            <n-button size="small" quaternary circle>
+                            <n-button size="small" quaternary circle :aria-label="t('skills.archiveConfirm', { name: skill.name })" :title="t('skills.archiveConfirm', { name: skill.name })">
                               <template #icon><n-icon><archive-icon /></n-icon></template>
                             </n-button>
                           </template>
@@ -110,7 +110,7 @@
                         </n-popconfirm>
                         <n-popconfirm v-if="skill.status === 'archived'" @positive-click="performAction(skill, 'restore')" @click.stop>
                           <template #trigger>
-                            <n-button size="small" type="primary" quaternary circle>
+                            <n-button size="small" type="primary" quaternary circle :aria-label="t('skills.restoreConfirm', { name: skill.name })" :title="t('skills.restoreConfirm', { name: skill.name })">
                               <template #icon><n-icon><refresh-icon /></n-icon></template>
                             </n-button>
                           </template>
@@ -118,7 +118,7 @@
                         </n-popconfirm>
                         <n-popconfirm @positive-click="performAction(skill, 'delete')" @click.stop>
                           <template #trigger>
-                            <n-button size="small" type="error" quaternary circle>
+                            <n-button size="small" type="error" quaternary circle :aria-label="t('skills.deleteAutoConfirm', { name: skill.name })" :title="t('skills.deleteAutoConfirm', { name: skill.name })">
                               <template #icon><n-icon><delete-icon /></n-icon></template>
                             </n-button>
                           </template>
@@ -129,7 +129,7 @@
                       <template v-else>
                         <n-popconfirm v-if="skill.source !== 'builtin'" @positive-click="deleteSkillConfirm(skill.id)" @click.stop>
                           <template #trigger>
-                            <n-button size="small" type="error" quaternary circle @click.stop>
+                            <n-button size="small" type="error" quaternary circle @click.stop :aria-label="t('skills.deleteConfirm', { name: skill.name })" :title="t('skills.deleteConfirm', { name: skill.name })">
                               <template #icon>
                                 <n-icon><delete-icon /></n-icon>
                               </template>

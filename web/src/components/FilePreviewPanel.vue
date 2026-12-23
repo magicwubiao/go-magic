@@ -1923,4 +1923,107 @@ onUnmounted(() => {
     margin: 12px 0;
   }
 }
+
+/* 深色模式：代码预览的浅色 GitHub 配色在深色底上不可读，切换为 GitHub Dark 色板；
+   HTML 预览保持白底（渲染的是用户网页原貌，不跟着应用主题走）。 */
+@media (prefers-color-scheme: dark) {
+  .preview-toolbar {
+    border-bottom-color: #2e2e38;
+  }
+
+  .toolbar-divider {
+    background: #3a3a46;
+  }
+
+  .preview-content-container {
+    border-color: #2e2e38;
+  }
+
+  .preview-content-container.preview-fullscreen {
+    background: #18181c;
+  }
+
+  .preview-fullscreen-bar {
+    background: #1e1e24;
+    border-bottom-color: #2e2e38;
+  }
+
+  .html-preview-container {
+    border-color: #2e2e38;
+  }
+
+  .line-gutter {
+    background: #1b1b21;
+    border-right-color: #2e2e38;
+    color: #6f6f7a;
+  }
+
+  .zoom-label {
+    color: #a9a9b4;
+  }
+
+  .zoom-caret {
+    color: #8b8b95;
+  }
+
+  .preview-content {
+    color: #c9d1d9;
+  }
+
+  .preview-content :deep(.hljs-keyword),
+  .preview-content :deep(.hljs-selector-tag),
+  .preview-content :deep(.hljs-doctag) {
+    color: #ff7b72;
+  }
+  .preview-content :deep(.hljs-string),
+  .preview-content :deep(.hljs-regexp) {
+    color: #a5d6ff;
+  }
+  .preview-content :deep(.hljs-comment),
+  .preview-content :deep(.hljs-quote) {
+    color: #8b949e;
+  }
+  .preview-content :deep(.hljs-number),
+  .preview-content :deep(.hljs-literal),
+  .preview-content :deep(.hljs-symbol),
+  .preview-content :deep(.hljs-bullet) {
+    color: #79c0ff;
+  }
+  .preview-content :deep(.hljs-title),
+  .preview-content :deep(.hljs-title.function_),
+  .preview-content :deep(.hljs-title.class_),
+  .preview-content :deep(.hljs-function) {
+    color: #d2a8ff;
+  }
+  .preview-content :deep(.hljs-attr),
+  .preview-content :deep(.hljs-attribute),
+  .preview-content :deep(.hljs-variable),
+  .preview-content :deep(.hljs-template-variable),
+  .preview-content :deep(.hljs-name) {
+    color: #7ee787;
+  }
+  .preview-content :deep(.hljs-built_in),
+  .preview-content :deep(.hljs-type),
+  .preview-content :deep(.hljs-class),
+  .preview-content :deep(.hljs-params) {
+    color: #ffa657;
+  }
+  .preview-content :deep(.hljs-meta),
+  .preview-content :deep(.hljs-link),
+  .preview-content :deep(.hljs-selector-attr),
+  .preview-content :deep(.hljs-selector-pseudo),
+  .preview-content :deep(.hljs-selector-id),
+  .preview-content :deep(.hljs-selector-class),
+  .preview-content :deep(.hljs-section) {
+    color: #79c0ff;
+  }
+  .preview-content :deep(.hljs-addition) {
+    color: #aff5b4;
+    background: #033a16;
+  }
+  .preview-content :deep(.hljs-deletion) {
+    color: #ffdcd7;
+    background: #67060c;
+  }
+}
 </style>

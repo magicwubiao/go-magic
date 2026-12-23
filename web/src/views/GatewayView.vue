@@ -352,6 +352,8 @@ const qrExpiresIn = ref(60)
 const qrImageUrl = ref<string>('')
 let qrPollInterval: ReturnType<typeof setInterval> | null = null
 let qrCountdownInterval: ReturnType<typeof setInterval> | null = null
+// 轮询连续失败次数：偶发一次网络抖动不该打断扫码，连续 3 次才展示错误并停下
+let qrPollFailures = 0
 let statusTimer: ReturnType<typeof setInterval> | null = null
 
 // 平台卡片显示名与说明统一走 i18n（gateway.platformNames / gateway.platformDescs）：
@@ -685,6 +687,7 @@ async function initQRCode(): Promise<void> {
 
 function startPolling(): void {
   stopPolling()
+  qrPollFailures = 0
   qrPollInterval = setInterval(async () => {
     if (!qrPlatform.value || !showQRModal.value) {
       stopPolling()
@@ -693,6 +696,7 @@ function startPolling(): void {
 
     try {
       const data: QRResponse = await request(`/gateway/qr/status?platform=${qrPlatform.value.id}`)
+      qrPollFailures = 0
 
       if (data.status !== qrStatus.value) {
         qrStatus.value = data.status as typeof qrStatus.value
@@ -727,6 +731,14 @@ function startPolling(): void {
       }
     } catch (e) {
       console.error('Poll error:', e)
+      qrPollFailures++
+      if (qrPollFailures >= 3) {
+        // 连续失败：不要一直空转，明确告知并让用户重试生成
+        stopPolling()
+        stopCountdown()
+        qrStatus.value = 'error'
+        qrMessage.value = t('gateway.qrPollError')
+      }
     }
   }, 2000)
 }
@@ -824,34 +836,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.chat-container { display: flex; height: 100%; }
-.session-sidebar { width: 260px; border-right: 1px solid #e0e0e0; display: flex; flex-direction: column; }
-.sidebar-header { padding: 12px; border-bottom: 1px solid #e0e0e0; }
-.session-list { flex: 1; overflow-y: auto; }
-.profile-group-header { padding: 8px 12px; font-size: 12px; color: #999; background: #f5f5f5; }
-.session-item { padding: 8px 12px; cursor: pointer; border-bottom: 1px solid #f0f0f0; position: relative; }
-.session-item:hover { background: #f5f5f5; }
-.session-item.active { background: #e6f7ff; }
-.session-title { font-size: 14px; margin-bottom: 4px; }
-.session-meta { font-size: 12px; color: #999; }
-.session-delete { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); opacity: 0; }
-.session-item:hover .session-delete { opacity: 1; }
-.chat-main { flex: 1; display: flex; flex-direction: column; }
-.messages { flex: 1; overflow-y: auto; padding: 16px; }
-.message { margin-bottom: 16px; }
-.message-bubble { max-width: 80%; padding: 12px 16px; border-radius: 8px; word-break: break-word; }
-.message-user .message-bubble { background: #1890ff; color: white; margin-left: auto; }
-.message-assistant .message-bubble { background: #f5f5f5; }
-.message-time { font-size: 11px; color: #999; margin-top: 4px; }
-.content :deep(pre) { background: #f0f0f0; padding: 12px; border-radius: 8px; overflow-x: auto; }
-.content :deep(code) { font-family: 'Fira Code', monospace; font-size: 14px; color: #333; }
-.content :deep(p) { margin: 0 0 8px 0; }
-.content :deep(p:last-child) { margin-bottom: 0; }
-.content :deep(ul), .content :deep(ol) { margin: 8px 0; padding-left: 24px; }
-.content :deep(li) { margin: 4px 0; }
-.input-area { display: flex; gap: 12px; padding: 16px; border-top: 1px solid #e0e0e0; }
-.input-area .n-input { flex: 1; }
-
 /* QR Modal Styles */
 .qr-modal-content { display: flex; flex-direction: column; align-items: center; padding: 24px; min-height: 300px; }
 .qr-loading, .qr-error, .qr-expired { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; height: 250px; }
@@ -867,17 +851,12 @@ onUnmounted(() => {
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 .qr-countdown { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 
-/* 移动端:会话侧栏改为顶部横向抽屉 */
-@media (max-width: 768px) {
-  .chat-container { flex-direction: column; }
-  .session-sidebar {
-    width: 100%;
-    max-height: 200px;
-    border-right: none;
-    border-bottom: 1px solid #e0e0e0;
-    flex-shrink: 0;
-  }
-  .session-list { max-height: 150px; }
-  .chat-main { min-height: 0; flex: 1; }
+/* 深色模式：二维码画布必须保持纯白底（保证扫码对比度），只调整状态条 */
+@media (prefers-color-scheme: dark) {
+  .qr-canvas-container { box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); }
+  .qr-status--pending { background: #1c2c44; color: #79b8ff; }
+  .qr-status--scanning { background: #3a2d16; color: #e0a94b; }
+  .qr-status--confirmed { background: #1b3327; color: #63d68d; }
+  .qr-status--expired, .qr-status--error { background: #3a1c20; color: #ff8b8b; }
 }
 </style>

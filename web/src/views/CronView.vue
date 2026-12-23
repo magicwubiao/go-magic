@@ -61,7 +61,7 @@
                   <template #icon><n-icon><CreateOutline /></n-icon></template>
                 </n-button>
                 <n-dropdown trigger="click" :options="moreOptions(job)" @select="handleMore($event, job)">
-                  <n-button size="tiny" quaternary>
+                  <n-button size="tiny" quaternary :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
                     <template #icon><n-icon><EllipsisHorizontalOutline /></n-icon></template>
                   </n-button>
                 </n-dropdown>

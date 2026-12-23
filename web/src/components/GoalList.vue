@@ -24,7 +24,7 @@
                 <n-button type="warning" @click="$emit('abandon', goal)">
                   {{ t('goals.abandon') }}
                 </n-button>
-                <n-button type="success" @click="$emit('complete', goal)">
+                <n-button type="success" @click="$emit('complete', goal)" :title="t('goals.complete')" :aria-label="t('goals.complete')">
                   <template #icon><n-icon :component="CheckmarkOutline" /></template>
                 </n-button>
               </n-button-group>

@@ -1,8 +1,20 @@
 <template>
   <div>
-    <h2 style="margin-bottom: 24px;">{{ t('system.title') }}</h2>
-    <n-spin v-if="systemStore.loading" />
-    <n-grid v-else :cols="2" :x-gap="16" :y-gap="16">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px;">
+      <h2 style="margin: 0;">{{ t('system.title') }}</h2>
+      <n-button :loading="systemStore.loading" @click="systemStore.loadAll()">
+        <template #icon><n-icon :component="RefreshOutline" /></template>
+        {{ t('common.refresh') }}
+      </n-button>
+    </div>
+    <n-alert v-if="systemStore.error" :type="systemStore.error === 'all' ? 'error' : 'warning'" style="margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span>{{ t(systemStore.error === 'all' ? 'system.loadFailed' : 'system.loadPartial') }}</span>
+        <n-button size="tiny" @click="systemStore.loadAll()">{{ t('common.retry') }}</n-button>
+      </div>
+    </n-alert>
+    <n-spin :show="systemStore.loading">
+    <n-grid :cols="2" :x-gap="16" :y-gap="16">
       <n-gi>
         <n-card :title="t('system.systemInformation')">
           <n-descriptions :column="1">
@@ -70,6 +82,7 @@
         <UpdateManager />
       </n-gi>
     </n-grid>
+    </n-spin>
   </div>
 </template>
 
@@ -82,10 +95,11 @@ import {
   GlobeOutline,
   LogoGithub,
   OpenOutline,
+  RefreshOutline,
 } from '@vicons/ionicons5'
 import { useSystemStore } from '@/stores/system'
 import UpdateManager from '@/components/UpdateManager.vue'
-import { NCard, NDescriptions, NDescriptionsItem, NGi, NGrid, NIcon, NSpin, NTag } from 'naive-ui'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NGi, NGrid, NIcon, NSpin, NTag } from 'naive-ui'
 
 const { t } = useI18n()
 const systemStore = useSystemStore()

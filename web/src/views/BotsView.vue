@@ -16,7 +16,7 @@
           >{{ t('rooms.title') }}</button>
         </div>
         <n-space :size="4" align="center">
-          <n-button size="small" class="rail-create-btn" type="primary" :disabled="viewMode === 'bots' && botModeDisabled" @click="handleRailCreate">
+          <n-button size="small" class="rail-create-btn" type="primary" :disabled="viewMode === 'bots' && botModeDisabled" @click="handleRailCreate" :title="t('common.new')" :aria-label="t('common.new')">
             <template #icon><n-icon><AddOutline /></n-icon></template>
           </n-button>
         </n-space>
@@ -78,7 +78,7 @@
             @select="(key: string) => handleCardAction(key, b)"
             @click.stop
           >
-            <n-button quaternary size="tiny" class="row-menu" @click.stop>
+            <n-button quaternary size="tiny" class="row-menu" @click.stop :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
               <template #icon><n-icon><EllipsisHorizontalOutline /></n-icon></template>
             </n-button>
           </n-dropdown>
@@ -119,7 +119,7 @@
           </div>
           <n-popconfirm v-if="roomsStore.activeRoomId === room.id" @positive-click="handleDeleteRoom(room.id)">
             <template #trigger>
-              <n-button quaternary size="tiny" class="row-menu room-delete-btn" @click.stop>
+              <n-button quaternary size="tiny" class="row-menu room-delete-btn" @click.stop :title="t('rooms.confirmDelete')" :aria-label="t('rooms.confirmDelete')">
                 <template #icon><n-icon><CloseOutline /></n-icon></template>
               </n-button>
             </template>
@@ -180,7 +180,7 @@
       <!-- ---- Chat: a bot is selected ---- -->
       <template v-else-if="viewMode === 'bots' && botsStore.activeBotName">
         <div class="chat-header">
-          <n-button quaternary size="small" class="back-btn" @click="botsStore.closeChat()">
+          <n-button quaternary size="small" class="back-btn" @click="botsStore.closeChat()" :title="t('common.back')" :aria-label="t('common.back')">
             <template #icon><n-icon><ArrowBackOutline /></n-icon></template>
           </n-button>
           <div class="chat-title">
@@ -399,7 +399,7 @@
               <img v-if="sel.preview" :src="sel.preview" class="attach-thumb" alt="" />
               <n-icon v-else size="16" class="attach-file-icon"><DocumentOutline /></n-icon>
               <span class="attach-name" :title="sel.file.name">{{ sel.file.name }}</span>
-              <button class="attach-remove" type="button" @click="removeSelectedFile(i)">
+              <button class="attach-remove" type="button" @click="removeSelectedFile(i)" :aria-label="t('common.remove')" :title="t('common.remove')">
                 <n-icon size="12"><CloseOutline /></n-icon>
               </button>
             </div>
@@ -498,7 +498,7 @@
       <!-- ---- Chat: a room is selected ---- -->
       <template v-else-if="viewMode === 'rooms' && roomsStore.activeRoomId && activeRoom">
         <div class="chat-header">
-          <n-button quaternary size="small" class="back-btn" @click="closeRoomChat()">
+          <n-button quaternary size="small" class="back-btn" @click="closeRoomChat()" :title="t('common.back')" :aria-label="t('common.back')">
             <template #icon><n-icon><ArrowBackOutline /></n-icon></template>
           </n-button>
           <div class="chat-title">
@@ -522,12 +522,12 @@
               <template #icon><n-icon><TimeOutline /></n-icon></template>
               <span v-if="activeRoom.schedules && activeRoom.schedules.length" class="schedule-badge">{{ activeRoom.schedules.length }}</span>
             </n-button>
-            <n-button quaternary size="small" @click="openRoomEdit">
+            <n-button quaternary size="small" @click="openRoomEdit" :title="t('common.edit')" :aria-label="t('common.edit')">
               <template #icon><n-icon><CreateOutline /></n-icon></template>
             </n-button>
             <n-popconfirm @positive-click="handleDeleteRoom(activeRoom.id)">
               <template #trigger>
-                <n-button quaternary size="small" type="error">
+                <n-button quaternary size="small" type="error" :title="t('rooms.confirmDelete')" :aria-label="t('rooms.confirmDelete')">
                   <template #icon><n-icon><TrashOutline /></n-icon></template>
                 </n-button>
               </template>
@@ -614,7 +614,7 @@
               <img v-if="sel.preview" :src="sel.preview" class="attach-thumb" alt="" />
               <n-icon v-else size="16" class="attach-file-icon"><DocumentOutline /></n-icon>
               <span class="attach-name" :title="sel.file.name">{{ sel.file.name }}</span>
-              <button class="attach-remove" type="button" @click="removeRoomSelectedFile(i)">
+              <button class="attach-remove" type="button" @click="removeRoomSelectedFile(i)" :aria-label="t('common.remove')" :title="t('common.remove')">
                 <n-icon size="12"><CloseOutline /></n-icon>
               </button>
             </div>
@@ -1047,7 +1047,7 @@
             </n-button>
             <n-popconfirm @positive-click="removeSchedule(sc.id)">
               <template #trigger>
-                <n-button quaternary size="tiny" type="error">
+                <n-button quaternary size="tiny" type="error" :title="t('rooms.confirmDeleteSchedule')" :aria-label="t('rooms.confirmDeleteSchedule')">
                   <template #icon><n-icon><TrashOutline /></n-icon></template>
                 </n-button>
               </template>

@@ -1533,4 +1533,35 @@ onUnmounted(() => {
     max-height: 200px;
   }
 }
+
+/* 深色模式：媒体设置的页签/分区标题/操作区是自绘浅色样式 */
+@media (prefers-color-scheme: dark) {
+  .media-tabs {
+    background: #22222a;
+    border-color: #32323c;
+  }
+  .media-tab {
+    color: #a9a9b4;
+  }
+  .media-tab:hover {
+    color: #e8e8ef;
+  }
+  .media-tab.active {
+    background: #18181c;
+    color: #79b8ff;
+  }
+  .section-icon {
+    color: #9a9aa6;
+  }
+  .section-title {
+    color: #e8e8ef;
+  }
+  .hint {
+    color: #9a9aa6;
+  }
+  .section-actions {
+    background: #1b1b21;
+    border-color: #33333e;
+  }
+}
 </style>

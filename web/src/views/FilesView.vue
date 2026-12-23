@@ -30,7 +30,7 @@
           </template>
         </n-input>
       </n-space>
-      <n-button size="small" @click="loadFiles" :loading="loading">
+      <n-button size="small" @click="loadFiles" :loading="loading" :title="t('common.refresh')" :aria-label="t('common.refresh')">
         <template #icon>
           <n-icon><RefreshOutline /></n-icon>
         </template>

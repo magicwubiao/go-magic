@@ -83,7 +83,7 @@
               :options="rowMenu(row)"
               @select="(key: string) => handleRowMenu(key, row)"
             >
-              <n-button text size="tiny" class="conn-more acp-more" @click.stop>
+              <n-button text size="tiny" class="conn-more acp-more" @click.stop :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
                 <template #icon><component :is="EllipsisHorizontalOutline" /></template>
               </n-button>
             </n-dropdown>
@@ -176,7 +176,7 @@
                  输入框仍保留（用户可以手填不存在于列表里的路径）。 -->
             <div class="acp-input-row">
               <n-input v-model:value="form.workspace" size="small" placeholder="D:/project/demo" class="acp-input-grow" />
-              <n-button size="small" secondary @click="showWorkspacePicker = true">
+              <n-button size="small" secondary @click="showWorkspacePicker = true" :title="t('common.browse')" :aria-label="t('common.browse')">
                 <template #icon><n-icon :component="FolderOpenOutline" /></template>
               </n-button>
             </div>

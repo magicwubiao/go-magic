@@ -1575,4 +1575,85 @@ onMounted(() => {
     flex-wrap: wrap;
   }
 }
+
+/* 深色模式：页头/卡片/选项是自绘样式，浅色写死值需与 naive 深色主题对齐 */
+@media (prefers-color-scheme: dark) {
+  .page-head-title,
+  .section-title,
+  .row-title,
+  .save-title,
+  .summary-row b,
+  .live-pill strong,
+  .choice-name,
+  .choice-row-title {
+    color: #e8e8ef;
+  }
+
+  .page-head-sub,
+  .section-icon,
+  .choice-icon,
+  .choice-desc,
+  .hint,
+  .live-label,
+  .unit,
+  .stat-label,
+  .summary-title {
+    color: #9a9aa6;
+  }
+
+  .page-head-icon {
+    background: linear-gradient(135deg, #1c2c44, #24364f);
+    color: #79b8ff;
+  }
+
+  .live-pill {
+    background: #22222a;
+    border-color: #32323c;
+    color: #b4b4be;
+  }
+
+  .live-sep {
+    background: #3a3a46;
+  }
+
+  .choice {
+    background: #24242c;
+    border-color: #33333e;
+  }
+
+  .choice:hover {
+    background: #2a2a34;
+    border-color: #40404e;
+  }
+
+  .choice.active {
+    background: #1c2a40;
+    border-color: #3d6ea8;
+  }
+
+  .choice.active .choice-icon {
+    color: #79b8ff;
+  }
+
+  .choice-check {
+    color: #79b8ff;
+  }
+
+  .row {
+    border-top-color: #2e2e38;
+  }
+
+  .save-card {
+    border-color: #33333e;
+  }
+
+  .save-card.dirty {
+    border-color: #6b5220;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  }
+
+  .status-icon {
+    color: #63d68d;
+  }
+}
 </style>

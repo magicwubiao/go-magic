@@ -65,12 +65,19 @@ function apiError(message: string, status?: number): ApiError {
  * 只在"尚未处于登录页"时改写一次 hash——一个页面挂载会并发发出十几个请求，
  * 每个 401 都写一次 hash 会反复触发路由，而且后续请求的错误会以 toast 的形式
  * 落在刚打开的认证页上。
+ *
+ * 同时记录两样东西，避免"被踢回登录页 = 工作位置全丢"：
+ * - redirect：失效前所在的完整 hash 路径，登录成功后回跳；
+ * - expired=1：登录页据此显示"登录已过期"提示，而不是无声跳到登录页。
  */
 export function handleUnauthorized(): void {
   setAuthToken(null)
-  if (!window.location.hash.startsWith('#/login')) {
-    window.location.hash = '#/login'
-  }
+  if (window.location.hash.startsWith('#/login')) return
+  const from = window.location.hash.replace(/^#/, '') || '/'
+  const params = new URLSearchParams()
+  if (from !== '/' && !from.startsWith('/login')) params.set('redirect', from)
+  params.set('expired', '1')
+  window.location.hash = `#/login?${params.toString()}`
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {

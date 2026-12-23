@@ -61,7 +61,7 @@
             @select="(key: string) => onRowMenu(key, p)"
             @click.stop
           >
-            <n-button quaternary size="tiny" class="row-menu" @click.stop>
+            <n-button quaternary size="tiny" class="row-menu" @click.stop :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
               <template #icon><n-icon><EllipsisHorizontalOutline /></n-icon></template>
             </n-button>
           </n-dropdown>
@@ -2199,6 +2199,127 @@ onUnmounted(() => {
   .input-wrapper {
     padding: 8px 12px;
     padding-right: 44px; /* 内置发送键仍留空间 */
+  }
+}
+
+/* 深色模式：本页是纯自定义聊天界面（非 naive 卡片），浅色写死值需整套覆盖，
+   否则深色系统下会出现白面板 + 白气泡。配色对齐 ChatView 的深色取值。 */
+@media (prefers-color-scheme: dark) {
+  .peer-rail {
+    border-right-color: #2e2e38;
+  }
+
+  .rail-title,
+  .row-name-text,
+  .welcome-greeting,
+  .stat-value,
+  .chat-name,
+  .empty-name {
+    color: #e8e8ef;
+  }
+
+  .welcome-sub,
+  .chip-name,
+  .typing-text,
+  .jump-bottom {
+    color: #b4b4be;
+  }
+
+  .row-sub,
+  .row-time,
+  .stat-label,
+  .welcome-pick,
+  .msg-time,
+  .msg-note,
+  .date-separator span {
+    color: #8b8b95;
+  }
+
+  .msg-sender {
+    color: #c8c8d2;
+  }
+
+  .peer-row:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .peer-row.active {
+    background: rgba(79, 124, 255, 0.2);
+  }
+
+  .peer-pane {
+    background: #18181c;
+  }
+
+  .stat-card,
+  .welcome-chip {
+    background: #222228;
+    border-color: #30303a;
+  }
+
+  .bot-chip {
+    background: #24242c;
+    border-color: #33333e;
+  }
+
+  .bot-chip.add {
+    color: #a0a0aa;
+  }
+
+  .bot-chip-avatar {
+    background: #1f2d4d;
+  }
+
+  .date-separator span,
+  .msg-note {
+    background: #222228;
+  }
+
+  .msg-bubble.bot {
+    background: #24242c;
+    color: #e4e4ea;
+    border-color: #33333e;
+    box-shadow: none;
+  }
+
+  .msg-bubble.error {
+    background: #2c1a1d;
+    border-color: #5c2c33;
+  }
+
+  .msg-err-title {
+    color: #ff8b8b;
+  }
+
+  .msg-err-body {
+    color: #e0a9a0;
+  }
+
+  .jump-bottom {
+    background: #24242c;
+    border-color: #3a3a46;
+  }
+
+  .input-area {
+    background: #18181c;
+    border-top-color: #2e2e38;
+  }
+
+  .input-wrapper {
+    background: #24242c;
+    border-color: #3a3a46;
+  }
+
+  .send-btn-inline:disabled {
+    background: #4a4a52;
+  }
+
+  .stat-value.stat-online {
+    color: #63d68d;
+  }
+
+  .row-token-warn {
+    color: #e0a94b;
   }
 }
 </style>

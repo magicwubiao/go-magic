@@ -2,10 +2,15 @@
   <div>
     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px;">
       <h2 style="margin: 0;">{{ t('tools.title') }}</h2>
-      <n-button :loading="toolsStore.loading" @click="toolsStore.loadToolsets()"><template #icon><n-icon><RefreshOutline /></n-icon></template></n-button>
+      <n-button :loading="toolsStore.loading || statsLoading" :title="t('common.refresh')" :aria-label="t('common.refresh')" @click="refreshAll"><template #icon><n-icon><RefreshOutline /></n-icon></template></n-button>
     </div>
-    <n-spin v-if="toolsStore.loading" />
-    <template v-else>
+    <n-alert v-if="statsError" type="error" style="margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span>{{ statsError }}</span>
+        <n-button size="tiny" @click="loadStats">{{ t('common.retry') }}</n-button>
+      </div>
+    </n-alert>
+    <n-spin :show="toolsStore.loading || statsLoading">
       <!-- Tool Statistics Overview -->
       <n-card :title="t('tools.statistics')" style="margin-bottom: 24px;" v-if="toolStats.length > 0">
         <n-grid :cols="4" :x-gap="12">
@@ -82,7 +87,7 @@
         </n-grid>
         <n-empty v-if="!toolsStore.toolsets.length" :description="t('tools.noToolsets')" />
       </n-card>
-    </template>
+    </n-spin>
 
     <!-- Toolset Detail Modal -->
     <n-modal 
@@ -142,7 +147,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { useMessage } from 'naive-ui'
-import { NButton, NCard, NDescriptions, NDescriptionsItem, NEmpty, NGi, NGrid, NIcon, NList, NListItem, NModal, NSpace, NSpin, NStatistic, NSwitch, NTag, NText, NThing } from 'naive-ui'
+import { NAlert, NButton, NCard, NDescriptions, NDescriptionsItem, NEmpty, NGi, NGrid, NIcon, NList, NListItem, NModal, NSpace, NSpin, NStatistic, NSwitch, NTag, NText, NThing } from 'naive-ui'
 import { RefreshOutline } from '@vicons/ionicons5'
 import { useI18n } from 'vue-i18n'
 import { useToolsStore } from '@/stores/tools'
@@ -159,6 +164,8 @@ const selectedToolset = ref<any>(null)
 // Data
 const toolStats = ref<ToolStatistics[]>([])
 const toolsetStats = ref<ToolsetStatistics[]>([])
+const statsLoading = ref(false)
+const statsError = ref<string | null>(null)
 
 // Computed
 const totalCalls = computed(() => {
@@ -251,10 +258,9 @@ async function toggleToolset(id: string, enabled: boolean): Promise<void> {
   }
 }
 
-onMounted(async () => {
-  await toolsStore.loadToolsets()
-  
-  // Load statistics
+async function loadStats() {
+  statsLoading.value = true
+  statsError.value = null
   try {
     const [tools, toolsets] = await Promise.all([
       getToolStatistics(),
@@ -264,7 +270,18 @@ onMounted(async () => {
     toolsetStats.value = toolsets
   } catch (e) {
     console.error('Failed to load tool statistics:', e)
+    statsError.value = t('tools.loadStatsFailed')
+  } finally {
+    statsLoading.value = false
   }
+}
+
+async function refreshAll() {
+  await Promise.all([toolsStore.loadToolsets(), loadStats()])
+}
+
+onMounted(async () => {
+  await refreshAll()
 })
 </script>
 

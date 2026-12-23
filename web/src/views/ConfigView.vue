@@ -64,7 +64,7 @@
                     :placeholder="t('config.workingDirectory')"
                     style="width: 320px;"
                   />
-                  <n-button secondary @click="openDirPicker('working')">
+                  <n-button secondary @click="openDirPicker('working')" :title="t('common.browse')" :aria-label="t('common.browse')">
                     <template #icon><n-icon :component="FolderOpenOutline" /></template>
                   </n-button>
                 </div>
@@ -346,7 +346,7 @@
                     :placeholder="browserProfileDefaultDir"
                     style="width: 320px;"
                   />
-                  <n-button secondary @click="openDirPicker('browser')">
+                  <n-button secondary @click="openDirPicker('browser')" :title="t('common.browse')" :aria-label="t('common.browse')">
                     <template #icon><n-icon :component="FolderOpenOutline" /></template>
                   </n-button>
                 </div>
@@ -1925,6 +1925,82 @@ onMounted(async () => {
   .control {
     width: 100%;
     flex-wrap: wrap;
+  }
+}
+
+/* 深色模式：自绘页头/分区导航/配置行与 naive 深色主题对齐 */
+@media (prefers-color-scheme: dark) {
+  .page-head-title,
+  .section-title-lg,
+  .section-title,
+  .row-title,
+  .sub-title,
+  .toggle-item {
+    color: #e8e8ef;
+  }
+
+  .page-head-sub,
+  .section-icon,
+  .hint,
+  .unit,
+  .runtime-icon {
+    color: #9a9aa6;
+  }
+
+  .page-head-icon {
+    background: linear-gradient(135deg, #1c2c44, #24364f);
+    color: #79b8ff;
+  }
+
+  .live-pill {
+    background: #22222a;
+    border-color: #32323c;
+    color: #b4b4be;
+  }
+
+  .nav-item {
+    color: #a9a9b4;
+  }
+
+  .nav-item:hover {
+    background: #26262e;
+    color: #e8e8ef;
+  }
+
+  .nav-item.active {
+    background: #1c2a40;
+    color: #79b8ff;
+  }
+
+  .row {
+    border-top-color: #2e2e38;
+  }
+
+  .sub-title {
+    border-top-color: #2e2e38;
+  }
+
+  .toggle-item {
+    border-color: #33333e;
+  }
+
+  .section-actions {
+    background: #1b1b21;
+    border-color: #33333e;
+  }
+
+  .dir-recommended,
+  .dir-breadcrumb {
+    border-bottom-color: #2e2e38;
+  }
+
+  .dir-recommended-title {
+    color: #9a9aa6;
+  }
+
+  .dir-item:hover,
+  .dir-recommended-item:hover {
+    background: #2a2a34;
   }
 }
 </style>

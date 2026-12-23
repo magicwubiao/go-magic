@@ -87,7 +87,7 @@
                   :options="menuOptions(profile)"
                   @select="(key: string | number) => handleMenu(String(key), profile)"
                 >
-                  <n-button size="tiny" quaternary circle>
+                  <n-button size="tiny" quaternary circle :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
                     <template #icon><n-icon><EllipsisHorizontal /></n-icon></template>
                   </n-button>
                 </n-dropdown>
@@ -198,7 +198,7 @@
             </div>
             <div class="detail-sub">{{ describeProfile(detailProfile) }}</div>
           </div>
-          <n-button class="detail-close" quaternary circle size="small" @click="closeDetail">
+          <n-button class="detail-close" quaternary circle size="small" @click="closeDetail" :title="t('common.close')" :aria-label="t('common.close')">
             <template #icon><n-icon><CloseOutline /></n-icon></template>
           </n-button>
         </div>

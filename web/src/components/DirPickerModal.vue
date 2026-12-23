@@ -305,4 +305,22 @@ function applyDirCurrent() {
   justify-content: center;
   padding: 24px;
 }
+
+@media (prefers-color-scheme: dark) {
+  .dir-picker-recommended,
+  .dir-picker-breadcrumb,
+  .dir-picker-new-folder {
+    border-bottom-color: #2e2e38;
+  }
+  .dir-picker-recommended-title {
+    color: #9a9aa6;
+  }
+  .dir-picker-current {
+    color: #a9a9b4;
+  }
+  .dir-picker-item:hover,
+  .dir-picker-recommended-item:hover {
+    background: #2a2a34;
+  }
+}
 </style>

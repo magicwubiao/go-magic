@@ -1,5 +1,5 @@
 <template>
-  <n-config-provider :locale="naiveLocale" :date-locale="naiveDateLocale">
+  <n-config-provider :theme="naiveTheme" :locale="naiveLocale" :date-locale="naiveDateLocale">
   <n-notification-provider>
     <n-message-provider>
       <n-dialog-provider>
@@ -89,7 +89,16 @@
                    （那是 KeepAlive 实例 ctx 上才有的方法），整棵 router-view 就此错乱：
                    新页面不渲染、旧页面内容残留。实测 /chat→/kanban→/chat 都正常，
                    只有"缓存页 → 另一个缓存页"这一跳会炸，正是这个缘故。 -->
-              <router-view v-slot="{ Component, route }">
+              <!-- 渲染异常兜底：没有这一层时，任一页面脚本/渲染报错会让整块路由内容白屏。
+                   用 v-if 直接替换 router-view，错误不再向下冒泡把整页打空。 -->
+              <div v-if="renderError" class="app-error-fallback">
+                <n-result status="error" :title="t('common.pageError')" :description="renderError">
+                  <template #footer>
+                    <n-button type="primary" @click="reloadPage">{{ t('common.reloadPage') }}</n-button>
+                  </template>
+                </n-result>
+              </div>
+              <router-view v-else v-slot="{ Component, route }">
                 <keep-alive>
                   <component :is="Component" :key="route.path" v-if="route.meta.keepAlive" />
                 </keep-alive>
@@ -117,9 +126,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, ref, onMounted, onUnmounted } from 'vue'
+import { computed, h, ref, onMounted, onUnmounted, onErrorCaptured, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NIcon, NConfigProvider, NDialogProvider, NDropdown, NLayout, NLayoutContent, NLayoutSider, NMenu, NMessageProvider, NModal, NNotificationProvider, NPopover, zhCN, dateZhCN, enUS, dateEnUS } from 'naive-ui'
+import { NButton, NIcon, NConfigProvider, NDialogProvider, NDropdown, NLayout, NLayoutContent, NLayoutSider, NMenu, NMessageProvider, NModal, NNotificationProvider, NPopover, NResult, darkTheme, useOsTheme, zhCN, dateZhCN, enUS, dateEnUS } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import {
   ChatbubbleOutline,
@@ -192,6 +201,31 @@ onUnmounted(() => {
 // naive-ui 组件库语言跟随 i18n，确保 popconfirm/date-picker 等内置按钮翻译正确
 const naiveLocale = computed(() => locale.value === 'zh' ? zhCN : enUS)
 const naiveDateLocale = computed(() => locale.value === 'zh' ? dateZhCN : dateEnUS)
+
+// 深色模式跟随系统。各组件自定义样式里已按 prefers-color-scheme: dark 写了深色覆盖，
+// 但此前 n-config-provider 没绑 darkTheme，导致 naive 组件永远是浅色 —— 深色系统下
+// 一半深一半浅。这里把组件库主题接上，两边才是一套配色。
+const osTheme = useOsTheme()
+const naiveTheme = computed(() => (osTheme.value === 'dark' ? darkTheme : null))
+
+// 页面级渲染异常兜底：子组件渲染/生命周期抛错时，在这里接住并展示可恢复的错误页，
+// 避免整块路由区域白屏（Vue 默认只打 console，界面完全空白且无恢复入口）。
+const renderError = ref<string | null>(null)
+onErrorCaptured((err) => {
+  console.error('Unhandled error in view:', err)
+  renderError.value = err instanceof Error ? err.message : String(err)
+  return false
+})
+
+// 切换路由时清掉错误态：一个页面的异常不该把整站永久卡在兜底页
+watch(() => route.fullPath, () => {
+  if (renderError.value) renderError.value = null
+})
+
+function reloadPage(): void {
+  window.location.reload()
+}
+
 
 const isLoginPage = computed(() => route.path === '/login')
 // 聊天形态页要整屏铺满（内容区 padding 归零，computed 见 .full-content）。
@@ -302,6 +336,18 @@ const headerOptions = computed(() => [
 function renderIcon(icon: any) {
   return () => h(NIcon, null, { default: () => h(icon) })
 }
+
+// 文档标题与 html lang 跟随语言和当前路由（此前写死 en / Go Magic，
+// 多标签页无法区分、读屏软件也会按英语规则念中文）。
+// 必须放在 menuOptions / headerOptions 声明之后：watchEffect 会立即执行一次，
+// 前置会触发 TDZ 引用错误。
+watchEffect(() => {
+  document.documentElement.lang = locale.value === 'zh' ? 'zh-CN' : 'en'
+  const options = [...menuOptions.value, ...headerOptions.value] as Array<Record<string, unknown>>
+  const hit = options.find((o) => o && o.key === route.path)
+  const label = typeof hit?.label === 'string' ? hit.label : ''
+  document.title = label ? `${label} · Go Magic` : 'Go Magic'
+})
 </script>
 
 <style>
@@ -347,6 +393,20 @@ body {
 
 .full-content {
   padding: 0 !important;
+}
+
+/* 键盘焦点可见（自定义组件里多处 outline:none，键盘 Tab 时需有替代焦点环） */
+:focus-visible {
+  outline: 2px solid #2080f0;
+  outline-offset: 2px;
+}
+
+.app-error-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  padding: 24px 12px;
 }
 
 /* 侧边栏 flex 布局:菜单占满,设置下拉固定在底部 */
@@ -550,6 +610,18 @@ body {
   }
   .n-layout-sider > .n-layout-toggle-button:hover {
     background: #2a2a2a !important;
+  }
+  /* 底部"设置 / 扫码"一行的配色：写死的浅色底/深字在深色 naive 布局上会刺眼 */
+  .sider-footer {
+    border-top-color: #2e2e38;
+  }
+  .settings-trigger,
+  .footer-icon {
+    color: #d6d6de;
+  }
+  .settings-trigger:hover,
+  .footer-icon:hover {
+    background: #2a2a33;
   }
 }
 </style>

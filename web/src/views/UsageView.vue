@@ -9,7 +9,7 @@
           style="width: 150px"
           @update:value="loadStats"
         />
-        <n-button @click="loadStats">
+        <n-button @click="loadStats" :loading="loading">
           <template #icon>
             <n-icon><RefreshCircleOutline /></n-icon>
           </template>
@@ -18,6 +18,15 @@
       </n-space>
     </n-space>
 
+    <!-- 加载失败不再静默成"全是 0"：给明确错误 + 重试入口 -->
+    <n-alert v-if="error" type="error" style="margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span>{{ error }}</span>
+        <n-button size="tiny" @click="loadStats">{{ t('common.retry') }}</n-button>
+      </div>
+    </n-alert>
+
+    <n-spin :show="loading">
     <!-- 今日统计 -->
     <n-grid :cols="3" :x-gap="16" :y-gap="16" class="stats-grid">
       <n-gi>
@@ -113,6 +122,7 @@
         :bordered="false"
       />
     </n-card>
+    </n-spin>
   </div>
 </template>
 
@@ -121,7 +131,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   NGrid, NGi, NCard, NStatistic, NDataTable, NSelect,
-  NButton, NIcon
+  NButton, NIcon, NAlert, NSpin
 } from 'naive-ui'
 import { NSpace } from 'naive-ui'
 import { RefreshCircleOutline } from '@vicons/ionicons5'
@@ -163,6 +173,8 @@ const insights = ref<UsageInsight>({
 const monthlyData = ref<MonthlyUsage[]>([])
 const dailyData = ref<DailyUsage[]>([])
 const selectedDays = ref(30)
+const loading = ref(false)
+const error = ref<string | null>(null)
 
 const daysOptions = [
   { label: '7 ' + t('usage.days'), value: 7 },
@@ -243,6 +255,8 @@ function formatNumber(num: number): string {
 }
 
 async function loadStats() {
+  loading.value = true
+  error.value = null
   try {
     const [today, daily, monthly, insight] = await Promise.all([
       getUsageToday(),
@@ -254,8 +268,11 @@ async function loadStats() {
     dailyData.value = daily
     monthlyData.value = monthly
     insights.value = insight
-  } catch (error) {
-    console.error('Failed to load usage stats:', error)
+  } catch (e) {
+    console.error('Failed to load usage stats:', e)
+    error.value = t('usage.loadFailed')
+  } finally {
+    loading.value = false
   }
 }
 

@@ -818,4 +818,24 @@ onMounted(async () => {
   font-family: monospace;
   font-size: 12px;
 }
+
+/* 深色模式：模型卡底色/标题/当前模型高亮为自绘浅色值 */
+@media (prefers-color-scheme: dark) {
+  .providers-list .section-title {
+    color: #a9a9b4;
+  }
+
+  .model-count {
+    color: #8b8b95;
+  }
+
+  .model-card {
+    background: #22222a;
+  }
+
+  .model-card.current {
+    background: #14261a;
+    border-color: #2e7d4f;
+  }
+}
 </style>

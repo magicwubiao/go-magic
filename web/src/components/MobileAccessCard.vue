@@ -330,4 +330,23 @@ onUnmounted(stopExpireTimer)
   font-size: 13px;
   color: #333;
 }
+
+/* 深色模式：状态文字/分隔线写死浅色值；二维码容器保持白底（扫码对比度） */
+@media (prefers-color-scheme: dark) {
+  .mobile-access-panel .ma-title,
+  .mobile-access-panel .ma-switch-label {
+    color: #e8e8ef;
+  }
+  .mobile-access-panel .ma-status,
+  .mobile-access-panel .ma-hint,
+  .mobile-access-panel .ma-firewall-hint {
+    color: #9a9aa6;
+  }
+  .mobile-access-panel .ma-url {
+    color: #63d68d;
+  }
+  .mobile-access-panel .ma-divider {
+    background: #33333e;
+  }
+}
 </style>

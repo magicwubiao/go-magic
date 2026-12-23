@@ -323,6 +323,8 @@
               circle 
               class="expand-toggle"
               @click="toggleExpand(goal.id)"
+              :title="expandedGoals.includes(goal.id) ? t('goals.collapse') : t('goals.expand')"
+              :aria-label="expandedGoals.includes(goal.id) ? t('goals.collapse') : t('goals.expand')"
             >
               <template #icon>
                 <n-icon 
@@ -459,7 +461,7 @@
                   :options="getFileActions(entry)"
                   @select="(key: string) => handleFileAction(key, entry)"
                 >
-                  <n-button size="tiny" quaternary circle>
+                  <n-button size="tiny" quaternary circle :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
                     <template #icon><n-icon :component="EllipsisHorizontalOutline" :size="14" /></template>
                   </n-button>
                 </n-dropdown>
@@ -1718,6 +1720,11 @@ async function doUpload(files: File[]) {
   font-family: Consolas, 'Courier New', monospace;
   font-size: 12px;
   color: #2c3440;
+}
+.terminal-input:focus-visible {
+  outline: 2px solid #2080f0;
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .terminal-input::placeholder { color: #b0b5bd; }
 

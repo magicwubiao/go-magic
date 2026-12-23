@@ -102,7 +102,7 @@
               :options="rowMenuOptions(row)"
               @select="(key: string) => handleRowMenu(key, row)"
             >
-              <n-button text size="tiny" class="conn-more" @click.stop>
+              <n-button text size="tiny" class="conn-more" @click.stop :title="t('chat.moreActions')" :aria-label="t('chat.moreActions')">
                 <template #icon><component :is="EllipsisHorizontalOutline" /></template>
               </n-button>
             </n-dropdown>

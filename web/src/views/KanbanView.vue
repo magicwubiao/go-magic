@@ -3,7 +3,7 @@
     <n-space justify="space-between" class="kanban-header-space" style="margin-bottom: 16px;">
       <h2>{{ t('kanban.title') }}</h2>
       <n-space>
-        <n-button @click="kanbanStore.loadBoard()">
+        <n-button @click="kanbanStore.loadBoard()" :title="t('common.refresh')" :aria-label="t('common.refresh')">
           <template #icon><n-icon :component="RefreshOutline" /></template>
         </n-button>
         <n-button @click="showStats = true">
@@ -1178,5 +1178,56 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+
+/* 深色模式：看板列/筛选条/目录选择器为自绘浅色底，需跟随系统切换 */
+@media (prefers-color-scheme: dark) {
+  .kanban-filter-bar,
+  .kanban-column {
+    background: #1e1e24;
+    border-color: #30303a;
+  }
+
+  .kanban-column.column-drag-over {
+    border-color: #3d6ea8;
+    background-color: #1c2a40;
+  }
+
+  .blocked-column {
+    background: #2c1a1d;
+    border-color: #6b2b33;
+  }
+
+  .blocked-column.column-drag-over {
+    border-color: #8a3a44;
+    background-color: #3a1c20;
+  }
+
+  .column-header {
+    border-bottom-color: #30303a;
+  }
+
+  .empty-column-hint {
+    border-color: #3a3a46;
+  }
+
+  .dir-picker-recommended,
+  .dir-picker-breadcrumb,
+  .dir-picker-new-folder {
+    border-bottom-color: #2e2e38;
+  }
+
+  .dir-picker-recommended-item:hover,
+  .dir-picker-item:hover {
+    background: #2a2a34;
+  }
+
+  .dir-picker-current {
+    color: #a9a9b4;
+  }
+
+  .dir-picker-recommended-title {
+    color: #9a9aa6;
+  }
 }
 </style>
