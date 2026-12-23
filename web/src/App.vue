@@ -255,7 +255,7 @@ async function handleLogout() {
 }
 
 function handleHeaderSelect(key: string) {
-  // 以 "/" 开头的是路由跳转(管理下拉的审批/日志/用量)。
+  // 以 "/" 开头的是路由跳转(管理下拉的日志/用量/系统/审批/连接器/配置)。
   if (key.startsWith('/')) {
     router.push(key)
     // 移动端切换导航后自动收起侧边栏
@@ -264,18 +264,8 @@ function handleHeaderSelect(key: string) {
     }
     return
   }
-  switch (key) {
-    case 'system':
-      router.push('/system')
-      if (isMobile.value) siderCollapsed.value = true
-      break
-    case 'config':
-      router.push('/config')
-      if (isMobile.value) siderCollapsed.value = true
-      break
-    case 'logout':
-      showLogoutConfirm.value = true
-      break
+  if (key === 'logout') {
+    showLogoutConfirm.value = true
   }
 }
 
@@ -319,7 +309,7 @@ const menuOptions = computed(() => [
 const headerOptions = computed(() => [
   { label: t('nav.logs'), key: '/logs', icon: renderIcon(DocumentTextOutline) },
   { label: t('nav.usage'), key: '/usage', icon: renderIcon(PieChartOutline) },
-  { label: t('nav.system'), key: 'system', icon: renderIcon(HardwareChipOutline) },
+  { label: t('nav.system'), key: '/system', icon: renderIcon(HardwareChipOutline) },
   { type: 'divider' as const },
   { label: t('nav.approval'), key: '/approval', icon: renderIcon(ShieldCheckmarkOutline) },
   // 自定义连接器（MCP / CLI）从主导航移到这里：属于"接外部软件"的配置动作，
@@ -328,7 +318,7 @@ const headerOptions = computed(() => [
   // ACP 外部智能体：和连接器一样是"接外部能力"的配置，放在相邻位置。
   { label: t('nav.acp'), key: '/acp', icon: renderIcon(FlashOutline) },
   // 媒体能力（生图/生视频/语音）已并入配置页的「媒体」分区，不再单独设入口。
-  { label: t('nav.config'), key: 'config', icon: renderIcon(SettingsOutline) },
+  { label: t('nav.config'), key: '/config', icon: renderIcon(SettingsOutline) },
   { type: 'divider' as const },
   { label: t('common.logout'), key: 'logout', icon: renderIcon(LogOutOutline) },
 ])
