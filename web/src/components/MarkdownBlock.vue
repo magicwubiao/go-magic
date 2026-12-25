@@ -47,10 +47,21 @@ const codeRenderer = (code: string, lang?: string): string => {
   return `<div class="md-code">${label}${copyBtn}<pre><code class="hljs${language ? ` language-${language}` : ''}">${highlighted}</code></pre></div>`
 }
 
+// 原始 HTML 按文本展示（内容型输出里常引用 HTML/标签片段）。不能在 parse
+// 前按行替换 < 为 &lt;：行内代码里的 `<div>` 会被改成 `&lt;div&gt;`，marked
+// 的 code 渲染器再转义一次 &，界面显示成字面量 `&lt;div&gt;`。普通文本里的
+// < 由 marked 自己转义，这里只拦截被识别为原始 HTML 的 token。
+function escapeHtmlRaw(html: string): string {
+  return html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 // 独立 marked 实例：不与 ChatView / ReasoningBody 的全局单例配置互相覆盖。
 const marked = new Marked()
 marked.use({
-  renderer: { code: codeRenderer },
+  renderer: {
+    code: codeRenderer,
+    html: escapeHtmlRaw,
+  },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
   gfm: true,
@@ -62,18 +73,11 @@ function sanitize(src: string): string {
   if (!src) return src
   const stripped = stripZeroWidth(src).replace(/<\/?\s*think\s*>/gi, '')
   const lines = stripped.split('\n')
-  const out: string[] = []
   let fenceCount = 0
   for (const line of lines) {
-    if (/^\s{0,3}(```|~~~)/.test(line)) {
-      fenceCount++
-      out.push(line)
-      continue
-    }
-    // 围栏外的裸 < 会破坏 HTML 渲染（输出里常见 "a < b"），转义掉
-    out.push(fenceCount % 2 === 1 ? line : line.replace(/</g, '&lt;'))
+    if (/^\s{0,3}(```|~~~)/.test(line)) fenceCount++
   }
-  let text = out.join('\n')
+  let text = lines.join('\n')
   if (fenceCount % 2 === 1) text += '\n```'
   return text
 }

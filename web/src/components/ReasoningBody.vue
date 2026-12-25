@@ -41,10 +41,23 @@ const codeRenderer = (code: string, lang?: string): string => {
   return `<div class="code-block">${copyBtn}<pre><code class="hljs${language ? ` language-${language}` : ''}">${highlighted}</code></pre></div>`
 }
 
+// 原始 HTML 一律按文本输出，避免 <p>/<span> 等被浏览器解析成真实元素
+//（模型思考里常引用 HTML 片段，透传会变成不可见的空段落或污染样式）。
+// 注意不能在 parse 之前按行替换 < 为 &lt;：那样连行内代码里的 `<p>` 也会被
+// 改成 `&lt;p&gt;`，marked 的 code 渲染器再转义一次 &，界面就显示成字面量
+// `&lt;p&gt;`（双重转义）。普通文本里的 < 由 marked 自己转义，这里只需拦
+// 被识别为原始 HTML 的 token。
+function escapeHtmlRaw(html: string): string {
+  return html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 // 独立 marked 实例：避免与全局单例配置互相覆盖。
 const marked = new Marked()
 marked.use({
-  renderer: { code: codeRenderer },
+  renderer: {
+    code: codeRenderer,
+    html: escapeHtmlRaw,
+  },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
   gfm: true,
@@ -55,17 +68,11 @@ function sanitize(src: string): string {
   if (!src) return src
   const stripped = stripZeroWidth(src).replace(/<\/?\s*think\s*>/gi, '')
   const lines = stripped.split('\n')
-  const out: string[] = []
   let fenceCount = 0
   for (const line of lines) {
-    if (/^\s{0,3}(```|~~~)/.test(line)) {
-      fenceCount++
-      out.push(line)
-      continue
-    }
-    out.push(fenceCount % 2 === 1 ? line : line.replace(/</g, '&lt;'))
+    if (/^\s{0,3}(```|~~~)/.test(line)) fenceCount++
   }
-  let text = out.join('\n')
+  let text = lines.join('\n')
   if (fenceCount % 2 === 1) text += '\n```'
   return text
 }
