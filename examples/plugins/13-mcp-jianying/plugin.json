@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "local-jianying",
+  "version": "1.0.0",
+  "description": "剪映专业版官方 MCP bridge — drives the 剪映 client on the same machine: search/open drafts, edit, preview and export videos",
+  "author": {
+    "name": "go-magic"
+  },
+  "license": "MIT",
+  "icon": "skills/jianying-create/assets/icon.png",
+  "keywords": ["example", "mcp", "stdio", "local", "video", "jianying", "capcut", "剪映"],
+  "examples": [
+    "列出我的剪映草稿，看看最近剪了哪些项目",
+    "用剪映把这段口播里多余的停顿和语气词剪掉，再配上字幕",
+    "把这个剪映草稿导出成 1080p 的 MP4"
+  ]
+}

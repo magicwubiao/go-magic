@@ -16,8 +16,9 @@ Every subdirectory here is a complete, installable Agent Plugin covering one com
 | [10-mcp-jsdesign](10-mcp-jsdesign/) | Local bridge: JsDesign canvas bridge — a stdio process talks over WebSocket to the MCP Bridge plugin inside the client | JsDesign client + Bridge plugin, Node/npx |
 | [11-mcp-freecad](11-mcp-freecad/) | Local bridge: FreeCAD. The add-on listens on `127.0.0.1:9875` over XML-RPC and the server only relays (9875 is not an MCP endpoint); includes token/tunnel notes for remote access | FreeCAD 1.1+ + add-on locally, uv/uvx |
 | [12-mcp-maya](12-mcp-maya/) | Local bridge: Autodesk Maya. No add-on — it talks to Maya's built-in Python command port (7001 is not an MCP endpoint); covers per-instance ports and `userSetup.py` persistence | Maya 2023+ locally, uv/uvx |
+| [13-mcp-jianying](13-mcp-jianying/) | Local bridge: the official 剪映 (Jianying) desktop MCP (`@capcut/jianying-mcp`, npx stdio) plus its official authoring skill | 剪映 ≥ 11.9.1 installed and signed in locally, Node ≥ 18.17 |
 
-> 06–12 are deliberately **not** built-in catalog entries: they only work when the host application runs on the same machine as go-magic. The built-in catalog has to stay usable on server deployments, so shipping these there would just add entries that always fail. Install the one you need — one app per example, no coupling.
+> 06–13 are deliberately **not** built-in catalog entries: they only work when the host application runs on the same machine as go-magic. The built-in catalog has to stay usable on server deployments, so shipping these there would just add entries that always fail. Install the one you need — one app per example, no coupling.
 
 ## Install
 

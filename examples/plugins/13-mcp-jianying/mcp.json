@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "jianying": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "--registry=https://registry.npmjs.org/", "@capcut/jianying-mcp@latest"]
+    }
+  }
+}
