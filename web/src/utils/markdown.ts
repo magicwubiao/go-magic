@@ -83,6 +83,50 @@ export function createLocalImageRenderer(getBaseDir: () => string) {
 export const localImageRenderer = createLocalImageRenderer(() => '')
 
 /**
+ * marked 的原始 HTML 渲染器工厂：把原始 HTML 里指向本地文件的媒体地址
+ * （`<video src>` / `<audio src>` / `<source src>` / `<img src>` / `poster`）
+ * 与文件链接（`<a href>`）在插入 DOM 之前改成延迟属性（`data-fs-src` /
+ * `data-fs-poster` / `data-fs-path`），由 hydrateLocalMediaImages 挂载后
+ * 换 read 票据再写回。
+ *
+ * 为什么必须提前改：v-html 插入瞬间浏览器就会按原始 src 发起加载，
+ * 本地路径被规范成 file:/// 后被 Chromium 拦截，控制台直接报
+ * "Not allowed to load local resource: file:///..."，且节点停在加载失败状态。
+ * 渲染器产出的占位 <img>/<a> 走不到这里（它们已经是 data-fs-path），
+ * 这里只处理模型直接写在正文里的原始 HTML 标签。
+ */
+export function createLocalHtmlRenderer(getBaseDir: () => string) {
+  return (html: string): string => {
+    if (!html) return html
+    return html.replace(
+      /<(video|audio|source|img|a)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi,
+      (_tag, name: string, attrs: string) => {
+        const tagName = name.toLowerCase()
+        const baseDir = getBaseDir()
+        const rewritten = attrs.replace(
+          /(\s)(src|poster|href)(\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+          (whole, lead: string, attr: string, _eq: string, dq?: string, sq?: string, bare?: string) => {
+            const value = dq ?? sq ?? bare ?? ''
+            const localPath = localPathFromMarkdownHref(value, baseDir)
+            if (!localPath) return whole
+            if (tagName === 'a') {
+              if (attr.toLowerCase() !== 'href') return whole
+              // 链接不触发加载，但 file:// href 点击会跳失败；改成占位 + 数据属性
+              return `${lead}href="#" data-fs-path="${escapeAttr(localPath)}"`
+            }
+            const lower = attr.toLowerCase()
+            if (lower === 'src') return `${lead}data-fs-src="${escapeAttr(localPath)}"`
+            if (lower === 'poster') return `${lead}data-fs-poster="${escapeAttr(localPath)}"`
+            return whole
+          },
+        )
+        return `<${name}${rewritten}>`
+      },
+    )
+  }
+}
+
+/**
  * marked 的链接渲染器工厂：本地文件的 Markdown 链接（`[clip3.mp4](D:\...)`、
  * `[doc](docs/a.md)`）默认会渲染成浏览器打不开的 href；改成带 data-fs-path
  * 的占位 <a>，点击由组件事件委托打开预览面板。普通外链 / 锚点 / 未给基准

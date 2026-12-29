@@ -47,7 +47,7 @@ import { NCollapseTransition, NIcon } from 'naive-ui'
 import { Marked } from 'marked'
 import ReasoningBody from './ReasoningBody.vue'
 import { stripZeroWidth } from '@/utils/text'
-import { cjkSafeUrlTokenizer, createLocalImageRenderer, createLocalLinkRenderer } from '@/utils/markdown'
+import { cjkSafeUrlTokenizer, createLocalHtmlRenderer, createLocalImageRenderer, createLocalLinkRenderer } from '@/utils/markdown'
 import { baseNameOfPath, hydrateLocalMediaImages } from '@/utils/mediaPreview'
 import { usePreviewStore } from '@/stores/preview'
 import hljs from 'highlight.js/lib/core'
@@ -237,6 +237,10 @@ marked.use({
     code: codeRenderer,
     image: createLocalImageRenderer(baseDir),
     link: createLocalLinkRenderer(baseDir),
+    // 原始 HTML 里的本地媒体 src / 本地链接 href 提前改成延迟属性，
+    // 避免 v-html 插入瞬间加载 file:// 被浏览器拦截
+    //（"Not allowed to load local resource"）
+    html: createLocalHtmlRenderer(baseDir),
   },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,

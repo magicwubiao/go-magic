@@ -364,15 +364,24 @@ export async function hydrateLocalMediaImages(root: HTMLElement | null, baseDir 
   })
 
   // 2) 原始 HTML 里的媒体标签（<video>/<audio>/<source>/<img>/poster）
-  root.querySelectorAll<HTMLElement>('img[src], video[src], audio[src], source[src], video[poster]').forEach((el) => {
+  //    createLocalHtmlRenderer 会把本地地址提前改成 data-fs-src / data-fs-poster
+  //    延迟属性（避免插入 DOM 瞬间加载 file:// 报错）；这里一并处理两种形态。
+  root.querySelectorAll<HTMLElement>(
+    'img[src], video[src], audio[src], source[src], video[poster], [data-fs-src], [data-fs-poster]',
+  ).forEach((el) => {
     if (el.hasAttribute('data-fs-path')) return
     const tag = el.tagName.toLowerCase()
-    const attr: 'src' | 'poster' = el.hasAttribute('src') ? 'src' : 'poster'
-    const raw = el.getAttribute(attr) || ''
+    const deferred: 'src' | 'poster' | null = el.hasAttribute('data-fs-src')
+      ? 'src'
+      : el.hasAttribute('data-fs-poster')
+        ? 'poster'
+        : null
+    const attr: 'src' | 'poster' = deferred || (el.hasAttribute('src') ? 'src' : 'poster')
+    const raw = (deferred ? el.getAttribute(`data-fs-${deferred}`) : el.getAttribute(attr)) || ''
     if (!raw) return
-    if (/^(data:|blob:|https?:)/i.test(raw) || raw.startsWith('/api/')) return
-    const path = localPathFromMarkdownHref(raw, baseDir)
-    if (!path) return
+    if (!deferred && (/^(data:|blob:|https?:)/i.test(raw) || raw.startsWith('/api/'))) return
+    const path = deferred ? normalizeLocalPath(raw) : localPathFromMarkdownHref(raw, baseDir)
+    if (!path || !isLocalAbsolutePath(path)) return
     schedule(el, attr, path, { isImage: tag === 'img', media: tag === 'video' || tag === 'audio' || tag === 'source' })
   })
 
