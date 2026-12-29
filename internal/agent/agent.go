@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -113,6 +114,9 @@ type ToolCallResult struct {
 	Content   string
 	Err       error
 	Execution time.Duration
+	// UI 非空表示工具返回了交互式卡片（MCP Apps），流式路径会追加
+	// TOOL_UI 标记把卡片描述交给前端。
+	UI *types.ToolUI
 }
 
 // Agent handles AI conversation with tool execution
@@ -3837,6 +3841,16 @@ Please provide a comprehensive, well-structured final response based on these su
 			handler(fmt.Sprintf("\n>>>TOOL_RESULT_START|%s|%v|%s<<<\n%s\n>>>TOOL_RESULT_END<<<\n",
 				toolName, success, durStr, redact.RedactIfEnabled(content, a.secretRedaction)), false)
 
+			// MCP Apps：工具结果后紧跟一条 base64 编码的卡片描述，各 SSE 解析器
+			// 把它挂到最近一条同名工具快照上（TOOL_UI|name|<base64(json)><<<）。
+			// base64 避免 JSON 里的换行/竖线破坏标记边界。
+			if result.UI != nil && result.Err == nil {
+				if raw, jerr := json.Marshal(result.UI); jerr == nil {
+					handler(fmt.Sprintf("\n>>>TOOL_UI|%s|%s<<<\n",
+						toolName, base64.StdEncoding.EncodeToString(raw)), false)
+				}
+			}
+
 			// Cortex: record tool call for review/pattern detection
 			if a.cortexManager != nil {
 				a.cortexManager.Trigger.OnToolCall(toolName, nil)
@@ -4139,12 +4153,19 @@ func (a *Agent) executeSingleToolWithHooks(ctx context.Context, tc types.ToolCal
 	}
 
 	content := ""
+	var ui *types.ToolUI
 	if err != nil {
 		content = fmt.Sprintf("Error: %v", err)
 	} else {
 		switch v := result.(type) {
 		case string:
 			content = v
+		case *types.ToolRichResult:
+			// MCP Apps：工具文本照常给模型，卡片描述单独带回
+			if v != nil {
+				content = v.Content
+				ui = v.UI
+			}
 		case nil:
 			content = ""
 		default:
@@ -4177,6 +4198,7 @@ func (a *Agent) executeSingleToolWithHooks(ctx context.Context, tc types.ToolCal
 		Content:   content,
 		Err:       err,
 		Execution: elapsed,
+		UI:        ui,
 	}
 }
 

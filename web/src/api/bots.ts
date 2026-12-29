@@ -236,12 +236,14 @@ export class StreamIncompleteError extends Error {
 
 /** Structured tool activity event (tool_start / tool_result) from the stream. */
 export interface BotToolEvent {
-  type: 'tool_start' | 'tool_result'
+  type: 'tool_start' | 'tool_result' | 'tool_ui'
   name: string
   args_text?: string
   success?: boolean
   duration?: string
   content?: string
+  /** MCP Apps 交互卡片描述（tool_ui 事件带入） */
+  ui?: import('./mcpApp').ToolUI
 }
 
 export interface BotChatStreamEvents {

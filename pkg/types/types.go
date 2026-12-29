@@ -39,6 +39,31 @@ type TimelineSegment struct {
 	ToolCallID string `json:"toolCallId,omitempty"`
 }
 
+// ToolUI 描述一次 MCP 工具调用附带的交互式 UI 资源（MCP Apps / SEP-1865）。
+// 工具定义的 _meta.ui.resourceUri 指向 ui:// 资源；前端拿 source+server 回到
+// 后端读取资源 HTML，在沙箱 iframe 里渲染，并通过桥接回调 tools/call /
+// resources/read 等请求。
+//
+// StructuredContent / Meta 是 tools/call 原始结果里的结构化内容与元信息，
+// 放进快照一起持久化，刷新会话后卡片仍能重建；Server 是所属 mcp.Manager
+// 的 server key（独立连接器就是 server 名，插件 MCP 是 OAuthKey）。
+type ToolUI struct {
+	ResourceURI       string          `json:"resource_uri"`
+	Source            string          `json:"source,omitempty"` // mcp（独立连接器）| plugin（插件 MCP）
+	Server            string          `json:"server,omitempty"`
+	Tool              string          `json:"tool,omitempty"`
+	StructuredContent json.RawMessage `json:"structured_content,omitempty"`
+	Meta              json.RawMessage `json:"meta,omitempty"`
+}
+
+// ToolRichResult 是工具返回给 agent 的富结果：Content 仍然是给模型看的文本，
+// UI 非空时 agent 会在 TOOL_RESULT 后追加一条 TOOL_UI 标记，让前端渲染卡片。
+// 只有 MCP 工具会返回它；普通工具有字符串或 map 即可。
+type ToolRichResult struct {
+	Content string
+	UI      *ToolUI
+}
+
 // ToolExecutionSnapshot retains the observed state, including unfinished calls.
 type ToolExecutionSnapshot struct {
 	ID       string   `json:"id"`
@@ -49,6 +74,7 @@ type ToolExecutionSnapshot struct {
 	Duration string   `json:"duration,omitempty"`
 	Content  string   `json:"content,omitempty"`
 	FileOps  []FileOp `json:"file_ops,omitempty"`
+	UI       *ToolUI  `json:"ui,omitempty"`
 }
 
 // FileOp 描述一次工具调用对单个文件的操作。Action 取值与后端 extractFileOps

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/magicwubiao/go-magic/pkg/envref"
 	"github.com/magicwubiao/go-magic/pkg/log"
+	"github.com/magicwubiao/go-magic/pkg/types"
 )
 
 // Protocol constants
@@ -22,8 +23,12 @@ const (
 	ProtocolName          = "modelcontextprotocol"
 	DefaultTimeout        = 30 * time.Second
 	DefaultReconnectDelay = 5 * time.Second
-	MaxReconnectAttempts  = 3
-	ClientName            = "go-magic"
+	// MaxReconnectAttempts 连接断开后的最大重连次数
+	MaxReconnectAttempts = 3
+	ClientName           = "go-magic"
+	// MCPAppMimeType 是 MCP Apps UI 资源的 MIME 类型，声明 capabilities 与
+	// 读取 ui:// 资源时共用。
+	MCPAppMimeType = "text/html;profile=mcp-app"
 )
 
 // ClientVersion 客户端上报给 MCP server 的版本号。做成 var：main 启动时用
@@ -138,6 +143,51 @@ type Tool struct {
 	Description string                 `json:"description"`
 	InputSchema map[string]interface{} `json:"inputSchema"`
 	Annotations *ToolAnnotations       `json:"annotations,omitempty"` // 2025-03-26
+	// Meta 保留工具定义里的 _meta（MCP Apps 的 ui.resourceUri / ui.visibility
+	// 就在这里），omitempty 保证序列化给前端/模型时不污染普通工具。
+	Meta map[string]interface{} `json:"_meta,omitempty"`
+}
+
+// UIResourceURI 返回工具定义的 _meta.ui.resourceUri（MCP Apps 交互卡片资源）。
+// 没有声明交互卡片的工具返回空串。
+func (t Tool) UIResourceURI() string {
+	if t.Meta == nil {
+		return ""
+	}
+	ui, ok := t.Meta["ui"].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	uri, _ := ui["resourceUri"].(string)
+	return strings.TrimSpace(uri)
+}
+
+// AppOnly 判断工具是否只能在 MCP App 内调用（_meta.ui.visibility 只含 "app"）。
+// 按 MCP Apps 规范，这类工具（如剪映卡片的 video_card_player）不暴露给模型，
+// 只由卡片 iframe 通过宿主桥接调用；visibility 缺省视为同时可见。
+func (t Tool) AppOnly() bool {
+	if t.Meta == nil {
+		return false
+	}
+	ui, ok := t.Meta["ui"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	list, ok := ui["visibility"].([]interface{})
+	if !ok || len(list) == 0 {
+		return false
+	}
+	hasApp, hasModel := false, false
+	for _, v := range list {
+		s, _ := v.(string)
+		switch s {
+		case "app":
+			hasApp = true
+		case "model":
+			hasModel = true
+		}
+	}
+	return hasApp && !hasModel
 }
 
 // ToolAnnotations holds metadata hints for clients (2025-03-26)
@@ -765,6 +815,9 @@ func (m *Manager) ListTools() []Tool {
 	for _, client := range m.clients {
 		client.mu.RLock()
 		for _, tool := range client.tools {
+			if tool.AppOnly() {
+				continue
+			}
 			allTools = append(allTools, tool)
 		}
 		client.mu.RUnlock()
@@ -786,8 +839,13 @@ func (m *Manager) ListToolsByServer(name string) ([]Tool, error) {
 
 	if !exists {
 		if deferred && hasCache {
-			out := make([]Tool, len(cached))
-			copy(out, cached)
+			out := make([]Tool, 0, len(cached))
+			for _, t := range cached {
+				if t.AppOnly() {
+					continue
+				}
+				out = append(out, t)
+			}
 			return out, nil
 		}
 		if deferred {
@@ -801,6 +859,11 @@ func (m *Manager) ListToolsByServer(name string) ([]Tool, error) {
 	client.mu.RLock()
 	tools := make([]Tool, 0, len(client.tools))
 	for _, tool := range client.tools {
+		// _meta.ui.visibility 只声明 app 的工具（如剪映卡片的 video_card_player）
+		// 不暴露给模型/UI 列表，只允许 MCP App 通过桥接调用。
+		if tool.AppOnly() {
+			continue
+		}
 		tools = append(tools, tool)
 	}
 	client.mu.RUnlock()
@@ -810,13 +873,22 @@ func (m *Manager) ListToolsByServer(name string) ([]Tool, error) {
 
 // CallTool calls an MCP tool
 func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, arguments map[string]interface{}) (interface{}, error) {
+	res, err := m.CallToolResult(ctx, serverName, toolName, arguments)
+	if err != nil {
+		return nil, err
+	}
+	return res.Text, nil
+}
+
+// clientForCall 取 serverName 对应的已连接 client；懒连接的 server 在这里
+// 触发首次建连。失败原样返回，让模型/用户看到真实的握手错误（认证、网络），
+// 而不是一句 "not found"。
+func (m *Manager) clientForCall(ctx context.Context, serverName string) (*Client, error) {
 	m.mu.RLock()
 	client, exists := m.clients[serverName]
 	m.mu.RUnlock()
 
 	if !exists {
-		// 懒连接：第一次真正要用的时候才建连。失败原样返回，让模型/用户
-		// 看到真实的握手错误（认证、网络），而不是一句 "not found"。
 		if m.IsDeferred(serverName) {
 			if err := m.EnsureConnected(serverName); err != nil {
 				return nil, fmt.Errorf("MCP server '%s' is not connected (lazy connect failed): %w", serverName, err)
@@ -829,8 +901,37 @@ func (m *Manager) CallTool(ctx context.Context, serverName, toolName string, arg
 			return nil, fmt.Errorf("MCP server '%s' not found", serverName)
 		}
 	}
+	return client, nil
+}
 
-	return client.callTool(ctx, toolName, arguments)
+// CallToolResult 调用 MCP 工具并返回完整结果（模型文本 + structuredContent +
+// 原始 result JSON），供 MCP Apps 交互卡片与普通调用共用。
+func (m *Manager) CallToolResult(ctx context.Context, serverName, toolName string, arguments map[string]interface{}) (*ToolCallResult, error) {
+	client, err := m.clientForCall(ctx, serverName)
+	if err != nil {
+		return nil, err
+	}
+	return client.callToolResult(ctx, toolName, arguments)
+}
+
+// CallToolRaw 返回 tools/call 的原始 result JSON，不把 isError 转成 Go error。
+// MCP App 的 tools/call 桥接需要把 isError 结果原样交回卡片，由卡片自己展示。
+func (m *Manager) CallToolRaw(ctx context.Context, serverName, toolName string, arguments map[string]interface{}) (json.RawMessage, error) {
+	client, err := m.clientForCall(ctx, serverName)
+	if err != nil {
+		return nil, err
+	}
+	return client.callToolRaw(ctx, toolName, arguments)
+}
+
+// ReadResource 读取 MCP 资源（resources/read），返回原始 result JSON：
+// 交互卡片 HTML 是 ui:// 资源，卡片里加载封面/视频分片是服务端自定义 scheme。
+func (m *Manager) ReadResource(ctx context.Context, serverName, uri string) (json.RawMessage, error) {
+	client, err := m.clientForCall(ctx, serverName)
+	if err != nil {
+		return nil, err
+	}
+	return client.readResource(ctx, uri)
 }
 
 // initializeTimeout 是 MCP 握手（initialize + tools/list）的总预算。
@@ -905,6 +1006,14 @@ func (c *Client) sendInitialize(ctx context.Context, version string) (*JSONRPCRe
 			"resources": map[string]interface{}{
 				"listChanged": false,
 				"subscribe":   false,
+			},
+			// MCP Apps（SEP-1865）：声明支持 text/html;profile=mcp-app 的交互卡片
+			// 资源。服务端（如剪映 MCP）据此判定 mcpAppsSupported=true，工具结果才会
+			// 带卡片；未声明的宿主拿到的只有文字回执。
+			"extensions": map[string]interface{}{
+				"io.modelcontextprotocol/ui": map[string]interface{}{
+					"mimeTypes": []string{MCPAppMimeType},
+				},
 			},
 		},
 		"clientInfo": map[string]interface{}{
@@ -1028,39 +1137,40 @@ func (c *Client) discoverTools(ctx context.Context) error {
 	}
 }
 
+// ToolCallResult 是一次 tools/call 的完整结果。
+//   - Text：拼好的文本内容，交给模型/历史（与旧行为一致）
+//   - Raw：MCP 原始 result JSON，MCP App 的 tools/call 桥接原样回传给卡片
+//   - StructuredContent / Meta：交互卡片与前端预览用的结构化字段
+type ToolCallResult struct {
+	Text              string
+	Raw               json.RawMessage
+	StructuredContent json.RawMessage
+	Meta              json.RawMessage
+	IsError           bool
+}
+
 // callTool calls a tool on the MCP server (2025-03-26 compatible) and records
 // usage statistics for the connectors page.
 func (c *Client) callTool(ctx context.Context, toolName string, arguments map[string]interface{}) (interface{}, error) {
-	res, err := c.doCallTool(ctx, toolName, arguments)
+	res, err := c.callToolResult(ctx, toolName, arguments)
+	if err != nil {
+		return nil, err
+	}
+	return res.Text, nil
+}
+
+// callToolResult 调用工具、记录统计并解析出完整结果（含 structuredContent）。
+func (c *Client) callToolResult(ctx context.Context, toolName string, arguments map[string]interface{}) (*ToolCallResult, error) {
+	res, err := c.doCallToolResult(ctx, toolName, arguments)
 	c.recordCall(toolName, err)
 	return res, err
 }
 
-// doCallTool 是 callTool 的实现体。
-func (c *Client) doCallTool(ctx context.Context, toolName string, arguments map[string]interface{}) (interface{}, error) {
-	encoded, err := jsonMarshal(map[string]interface{}{
-		"name":      toolName,
-		"arguments": arguments,
-	})
+// doCallToolResult 是 tools/call 的实现体（完整结果版）。
+func (c *Client) doCallToolResult(ctx context.Context, toolName string, arguments map[string]interface{}) (*ToolCallResult, error) {
+	raw, err := c.callToolRaw(ctx, toolName, arguments)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal tool arguments: %w", err)
-	}
-
-	req := &JSONRPCRequest{
-		JSONRPC: JSONRPCVersion,
-		Method:  "tools/call",
-		Params:  encoded,
-		ID:      uuid.New().String(),
-	}
-
-	resp, err := c.transport.Send(ctx, req)
-	if err != nil {
-		c.markDisconnected(err)
 		return nil, err
-	}
-
-	if resp.Error != nil {
-		return nil, WrapKind(ErrKindTool, fmt.Errorf("tool call error: %s", resp.Error.Message))
 	}
 
 	var result struct {
@@ -1081,26 +1191,39 @@ func (c *Client) doCallTool(ctx context.Context, toolName string, arguments map[
 			// Transcript optional field for audio/image
 
 		} `json:"content"`
-		IsError    bool   `json:"isError,omitempty"`    // 2025-03-26
-		NextCursor string `json:"nextCursor,omitempty"` // 2025-03-26 paginated response
+		IsError           bool            `json:"isError,omitempty"`    // 2025-03-26
+		NextCursor        string          `json:"nextCursor,omitempty"` // 2025-03-26 paginated response
+		StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
+		Meta              json.RawMessage `json:"_meta,omitempty"`
 	}
 
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
+	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse tool result: %w", err)
 	}
 
 	// Server explicitly signaled an error via the 2025-03-26 isError field
 	if result.IsError {
+		errText := ""
 		if len(result.Content) > 0 && result.Content[0].Text != "" {
-			return nil, WrapKind(ErrKindTool, fmt.Errorf("tool error: %s", result.Content[0].Text))
+			errText = result.Content[0].Text
+		}
+		if errText != "" {
+			return nil, WrapKind(ErrKindTool, fmt.Errorf("tool error: %s", errText))
 		}
 		return nil, WrapKind(ErrKindTool, fmt.Errorf("tool call returned isError=true"))
+	}
+
+	out := &ToolCallResult{
+		Raw:               raw,
+		StructuredContent: result.StructuredContent,
+		Meta:              result.Meta,
+		IsError:           result.IsError,
 	}
 
 	// Concatenate all text-type contents; non-text (images, resources) are
 	// preserved as annotations in the raw result but summarized as text for LLM.
 	if len(result.Content) == 0 {
-		return "", nil
+		return out, nil
 	}
 
 	var combined strings.Builder
@@ -1136,7 +1259,67 @@ func (c *Client) doCallTool(ctx context.Context, toolName string, arguments map[
 		}
 	}
 
-	return combined.String(), nil
+	out.Text = combined.String()
+	return out, nil
+}
+
+// callToolRaw 发送 tools/call 并返回原始 result JSON；不解析 isError，
+// 供 MCP App 桥接把结果原样交回卡片。
+func (c *Client) callToolRaw(ctx context.Context, toolName string, arguments map[string]interface{}) (json.RawMessage, error) {
+	encoded, err := jsonMarshal(map[string]interface{}{
+		"name":      toolName,
+		"arguments": arguments,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal tool arguments: %w", err)
+	}
+
+	req := &JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		Method:  "tools/call",
+		Params:  encoded,
+		ID:      uuid.New().String(),
+	}
+
+	resp, err := c.transport.Send(ctx, req)
+	if err != nil {
+		c.markDisconnected(err)
+		return nil, err
+	}
+
+	if resp.Error != nil {
+		return nil, WrapKind(ErrKindTool, fmt.Errorf("tool call error: %s", resp.Error.Message))
+	}
+	if len(resp.Result) == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	return resp.Result, nil
+}
+
+// readResource 读取 MCP 资源（resources/read），返回原始 result JSON。
+func (c *Client) readResource(ctx context.Context, uri string) (json.RawMessage, error) {
+	encoded, err := jsonMarshal(map[string]interface{}{"uri": uri})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal resources/read params: %w", err)
+	}
+	req := &JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		Method:  "resources/read",
+		Params:  encoded,
+		ID:      uuid.New().String(),
+	}
+	resp, err := c.transport.Send(ctx, req)
+	if err != nil {
+		c.markDisconnected(err)
+		return nil, err
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("resources/read error: %s", resp.Error.Message)
+	}
+	if len(resp.Result) == 0 {
+		return json.RawMessage(`{"contents":[]}`), nil
+	}
+	return resp.Result, nil
 }
 
 // base64DecodedLen returns the approximate byte size of a base64-encoded
@@ -1211,8 +1394,29 @@ func (t *MCPTool) Parameters() map[string]interface{} {
 }
 
 // Execute executes the MCP tool.
+//
+// 带 _meta.ui.resourceUri 的工具（MCP Apps 交互卡片）返回 *types.ToolRichResult：
+// Content 仍是给模型看的文本，UI 描述卡片资源与结构化结果；其余工具保持返回
+// 纯文本，行为不变。
 func (t *MCPTool) Execute(ctx context.Context, args map[string]interface{}) (interface{}, error) {
-	return t.manager.CallTool(ctx, t.serverName, t.tool.Name, args)
+	res, err := t.manager.CallToolResult(ctx, t.serverName, t.tool.Name, args)
+	if err != nil {
+		return nil, err
+	}
+	if uri := t.tool.UIResourceURI(); uri != "" {
+		return &types.ToolRichResult{
+			Content: res.Text,
+			UI: &types.ToolUI{
+				ResourceURI:       uri,
+				Source:            "mcp",
+				Server:            t.serverName,
+				Tool:              t.tool.Name,
+				StructuredContent: res.StructuredContent,
+				Meta:              res.Meta,
+			},
+		}, nil
+	}
+	return res.Text, nil
 }
 
 // mcpToolTimeout 是远程 MCP 工具的执行预算，取执行器的硬上限

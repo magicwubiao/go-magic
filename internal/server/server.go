@@ -1807,6 +1807,9 @@ func (s *Server) buildRouter() *http.ServeMux {
 	mux.HandleFunc("/api/mcp/servers/", withCORS(requireAuth(s.handleMCPServerByID)))
 	mux.HandleFunc("/api/mcp/health", withCORS(requireAuth(s.handleMCPHealth)))
 	mux.HandleFunc("/api/mcp/catalog", withCORS(requireAuth(s.handleMCPCatalog)))
+	// MCP Apps（SEP-1865）：交互卡片 iframe 桥接（读 ui:// 资源、代理 tools/call）
+	mux.HandleFunc("/api/mcp/apps/read", withCORS(requireAuth(s.handleMCPAppRead)))
+	mux.HandleFunc("/api/mcp/apps/call", withCORS(requireAuth(s.handleMCPAppCall)))
 
 	// CLI 连接器：没有 HTTP 管理面了——新增/编辑走目录卡片（Agent Plugin）
 	// 或配置文件里的 cli 段，见 cli_config.go 的说明。

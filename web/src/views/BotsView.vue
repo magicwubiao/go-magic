@@ -1757,6 +1757,15 @@ function botToolCallEvents(msg: BotMessage): ToolCallEvent[] {
   const out: ToolCallEvent[] = []
   let seq = 0
   events.forEach((te) => {
+    if (te.type === 'tool_ui') {
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (out[i].name === te.name) {
+          out[i].ui = te.ui
+          return
+        }
+      }
+      return
+    }
     if (te.type === 'tool_result') {
       for (let i = out.length - 1; i >= 0; i--) {
         if (out[i].name === te.name && out[i].status === 'running') {

@@ -1387,6 +1387,7 @@ import { useMessage, useDialog, NIcon } from 'naive-ui'
 import { NAlert, NButton, NCheckbox, NDropdown, NInput, NModal, NPopover, NProgress, NSelect, NSpace, NSpin, NSwitch, NTag, NText, NTooltip, NUpload } from 'naive-ui'
 import { marked } from 'marked'
 import { cjkSafeUrlTokenizer } from '@/utils/markdown'
+import { MCP_APP_MESSAGE_EVENT } from '@/api/mcpApp'
 import { stripZeroWidth } from '@/utils/text'
 import {
   allWebSessions,
@@ -1668,8 +1669,26 @@ onMounted(() => {
   window.addEventListener('resize', clampDockOnResize)
 })
 
+// MCP Apps 卡片的 ui/message（如剪映交互卡片的"确认/继续"）：填入输入框由用户
+// 确认后发送，不代用户自动提交（卡片触发的后续回合可能产生费用/云端任务）。
+function onMcpAppMessage(e: Event) {
+  const text = (e as CustomEvent<{ text?: string }>).detail?.text?.trim()
+  if (!text) return
+  const cur = inputValue.value.trim()
+  inputValue.value = cur ? `${cur}\n${text}` : text
+  nextTick(() => {
+    const el = document.querySelector<HTMLTextAreaElement>('.chat-input textarea, .input-area textarea')
+    el?.focus()
+  })
+}
+
+onMounted(() => {
+  window.addEventListener(MCP_APP_MESSAGE_EVENT, onMcpAppMessage)
+})
+
 onUnmounted(() => {
   window.removeEventListener('resize', clampDockOnResize)
+  window.removeEventListener(MCP_APP_MESSAGE_EVENT, onMcpAppMessage)
   dockSessionCleanup?.()
 })
 

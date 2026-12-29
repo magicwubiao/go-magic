@@ -6,6 +6,7 @@ import * as commandsApi from '@/api/commands'
 import * as capabilitiesApi from '@/api/capabilities'
 import * as approvalApi from '@/api/approval'
 import * as clarifyApi from '@/api/clarify'
+import type { ToolUI } from '@/api/mcpApp'
 import { i18n } from '@/locales'
 import {
   GUIDE_LOCAL_PREFIX,
@@ -31,6 +32,8 @@ export interface ToolCallEvent {
   status: 'running' | 'completed' | 'error'
   file_ops?: FileOp[]
   todo_changed?: boolean
+  /** MCP Apps 交互卡片描述（工具带 _meta.ui.resourceUri 时由 tool_ui 事件/快照带入） */
+  ui?: ToolUI
 }
 
 export type { ToolCallEvent as ToolCallSnapshot }
@@ -2438,6 +2441,21 @@ export const useChatStore = defineStore('chat', () => {
             }
             if (data.todo_changed) {
               emitTodoChanged()
+            }
+            return
+          }
+
+          // MCP Apps 交互卡片：紧跟在 tool_result 之后到达，挂到最近一条同名
+          // 工具调用上；ProcessBlock 据此渲染沙箱 iframe 卡片。
+          if (data.type === 'tool_ui') {
+            const ui = data.ui as ToolUI | undefined
+            if (ui && ui.resource_uri) {
+              for (let i = state.toolCalls.length - 1; i >= 0; i--) {
+                if (state.toolCalls[i].name === data.name) {
+                  state.toolCalls[i].ui = ui
+                  break
+                }
+              }
             }
             return
           }

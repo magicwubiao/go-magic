@@ -167,6 +167,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	// Pre-compiled regexes for parsing agent stream markers
 	toolStartRe := regexp.MustCompile(`>>>TOOL_START\|([^|]+)\|([\s\S]*?)<<<`)
 	toolResultRe := regexp.MustCompile(`>>>TOOL_RESULT_START\|([^|]+)\|([^|]+)\|([^|]+)<<<\n?([\s\S]*?)\n?>>>TOOL_RESULT_END<<<`)
+	toolUIRe := regexp.MustCompile(`>>>TOOL_UI\|([^|]+)\|([A-Za-z0-9+/=]+)<<<`)
 
 	// extractFileOps 为包级函数（见 fileops.go），此处直接调用：
 	// 从工具参数/结果中提取文件操作信息，事件透传给前端。
@@ -260,6 +261,21 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 				writeSSE("data: " + string(data) + "\n\n")
 				return
 			}
+		}
+
+		// MCP Apps 交互卡片描述（紧跟在 TOOL_RESULT 之后，不写入 fullResponse）
+		if strings.Contains(content, ">>>TOOL_UI|") {
+			if matches := toolUIRe.FindStringSubmatch(content); len(matches) > 2 {
+				if ui := decodeToolUIPayload(matches[2]); ui != nil && ui.ResourceURI != "" {
+					data, _ := json.Marshal(map[string]interface{}{
+						"type": "tool_ui",
+						"name": matches[1],
+						"ui":   ui,
+					})
+					writeSSE("data: " + string(data) + "\n\n")
+				}
+			}
+			return
 		}
 
 		// Regular content (includes <think> tags for reasoning/thinking process)

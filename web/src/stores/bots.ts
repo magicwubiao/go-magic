@@ -315,6 +315,15 @@ export const useBotsStore = defineStore('bots', () => {
               }
             }
           }
+          if (evt.type === 'tool_ui') {
+            // Attach the MCP Apps card descriptor to the most recent matching tool.
+            for (let i = tools.length - 1; i >= 0; i--) {
+              if (tools[i].name === evt.name) {
+                tools[i] = { ...tools[i], ui: evt.ui }
+                return
+              }
+            }
+          }
           tools.push(evt)
           if (tools.length > 20) tools.splice(0, tools.length - 20)
           bubble.timestamp = Date.now()

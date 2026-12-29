@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2237,6 +2238,9 @@ func isInternalMarker(content string) bool {
 	if strings.Contains(t, ">>>TOOL_RESULT_END<<<") {
 		return true
 	}
+	if strings.Contains(t, ">>>TOOL_UI|") {
+		return true
+	}
 	return false
 }
 
@@ -2245,6 +2249,7 @@ func isInternalMarker(content string) bool {
 var (
 	botToolStartRe  = regexp.MustCompile(`>>>TOOL_START\|([^|]+)\|([\s\S]*?)<<<`)
 	botToolResultRe = regexp.MustCompile(`>>>TOOL_RESULT_START\|([^|]+)\|([^|]+)\|([^|]+)<<<\n?([\s\S]*?)\n?>>>TOOL_RESULT_END<<<`)
+	botToolUIRe     = regexp.MustCompile(`>>>TOOL_UI\|([^|]+)\|([A-Za-z0-9+/=]+)<<<`)
 )
 
 // forwardToolMarkers parses one stream chunk carrying a tool marker and emits
@@ -2283,6 +2288,23 @@ func forwardToolMarkers(content string, onToolEvent func(map[string]interface{})
 					"duration": matches[3],
 					"content":  truncateString(strings.TrimSpace(matches[4]), 4000),
 				})
+			}
+			return true
+		}
+	}
+	if strings.Contains(t, ">>>TOOL_UI|") {
+		if matches := botToolUIRe.FindStringSubmatch(t); len(matches) > 2 {
+			if onToolEvent != nil {
+				if raw, derr := base64.StdEncoding.DecodeString(matches[2]); derr == nil {
+					var ui types.ToolUI
+					if json.Unmarshal(raw, &ui) == nil && ui.ResourceURI != "" {
+						onToolEvent(map[string]interface{}{
+							"type": "tool_ui",
+							"name": matches[1],
+							"ui":   ui,
+						})
+					}
+				}
 			}
 			return true
 		}

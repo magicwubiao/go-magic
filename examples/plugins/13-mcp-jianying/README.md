@@ -41,10 +41,12 @@ magic plugin install ./examples/plugins/13-mcp-jianying
 
 - **会消耗剪映积分**：提交制作任务、生成素材走的是剪映的云端额度。官方技能要求在首次提交任务前把数据与积分告知原样输出给用户，
   不要替用户确认付费/登录/系统授权。
-- **交互卡片（MCP Apps）不渲染**：`preview_video`、`show_task_interaction`、`preview_export_artifact` 等工具带
-  `_meta.ui`，需要在支持 MCP Apps 的客户端里才能画卡片。go-magic 目前只消费工具文本结果，
-  技能检测到宿主不支持时会提示一次"暂不支持在对话中预览剪辑成片与交互卡片"，草稿检索、建/开工程、
-  提交任务、跟进状态、导出这类主链路不受影响（以文本回执为准）。
+- **交互卡片（MCP Apps）**：`preview_video`、`show_task_interaction`、`preview_export_artifact` 等工具带
+  `_meta.ui.resourceUri`，go-magic 已作为 MCP Apps 宿主支持：握手时声明
+  `io.modelcontextprotocol/ui` 扩展，读取 `ui://` 资源并在沙箱 iframe 中渲染卡片，卡片里的按钮通过宿主桥接
+  调用 `video_card_action` / `video_card_player` 等仅 app 可见的工具（这类工具不会暴露给模型）。
+  连接器在握手时探测宿主能力，**升级 go-magic 后需要重启或重新连接一次剪映 MCP** 才会按新能力回卡片；
+  草稿检索、建/开工程、提交任务、跟进状态、导出等主链路在无卡片环境仍以文本回执为准。
 
 ## 失败长什么样
 

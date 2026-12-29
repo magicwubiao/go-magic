@@ -20,6 +20,12 @@
          "执行过程" 折叠区里；展开后由各工具卡片各自展示，这里不再重复。 -->
     <MediaPreviewList v-if="!expanded && mediaItems.length" :media="mediaItems" class="process-media" />
 
+    <!-- MCP Apps 交互卡片（如剪映预览卡）：工具结果带 _meta.ui 时始终展示，
+         不藏在"执行过程"折叠区里——卡片本身就是交付物。 -->
+    <div v-if="appCards.length" class="process-apps">
+      <McpAppCard v-for="tc in appCards" :key="tc.id" :tool="tc" />
+    </div>
+
     <n-collapse-transition :show="expanded">
       <div class="process-body">
         <template v-for="item in items" :key="item.key">
@@ -45,6 +51,7 @@ import { NCollapseTransition } from 'naive-ui'
 import ToolCallCard from './ToolCallCard.vue'
 import ThoughtBlock from './ThoughtBlock.vue'
 import MediaPreviewList from './MediaPreviewList.vue'
+import McpAppCard from './McpAppCard.vue'
 import type { ToolCallEvent } from '@/stores/chat'
 import { extractToolMedia, type MediaArtifact } from '@/utils/mediaPreview'
 
@@ -187,6 +194,13 @@ const items = computed<Array<{ key: string; kind: 'text' | 'tool'; text?: string
   return out
 })
 
+// MCP Apps 交互卡片：带 ui.resource_uri 的工具调用（成功完成后才渲染）
+const appCards = computed<ToolCallEvent[]>(() =>
+  props.tools.filter(
+    (tc) => !!tc && tc.status !== 'running' && tc.success !== false && !!tc.ui?.resource_uri,
+  ),
+)
+
 // 本轮工具产生的媒体产物（图片/视频/音频）：折叠态在过程区外露一条预览。
 // 基于 props.tools 而不是 items —— Bot 场景没有 segments，items 里不含工具卡片。
 // 只取成功完成的工具：失败结果里的路径是报错信息（如找不到的输入图），不是产物。
@@ -207,7 +221,10 @@ const mediaItems = computed<MediaArtifact[]>(() => {
 // 即使没有可折叠的过程文本/工具卡片（如 Bot 仅产出媒体），只要有媒体产物也要渲染，
 // 否则折叠态预览会跟着整块过程区一起消失。
 const hasProcess = computed(
-  () => mediaItems.value.length > 0 || items.value.some((it) => (it.kind === 'text' ? !!it.text?.trim() : !!it.tool)),
+  () =>
+    mediaItems.value.length > 0 ||
+    appCards.value.length > 0 ||
+    items.value.some((it) => (it.kind === 'text' ? !!it.text?.trim() : !!it.tool)),
 )
 const toolCount = computed(() => items.value.filter((it) => it.kind === 'tool').length)
 const hasError = computed(() => props.tools.some((tc) => tc.status === 'error' || tc.success === false))
@@ -313,6 +330,13 @@ const durationText = computed(() => {
 /* 折叠态媒体预览：与过程标题的图标对齐留白 */
 .process-media {
   padding: 8px 0 0 16px;
+}
+
+.process-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 2px 16px;
 }
 
 @media (prefers-color-scheme: dark) {

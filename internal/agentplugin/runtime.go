@@ -13,6 +13,7 @@ import (
 	"github.com/magicwubiao/go-magic/internal/mcp"
 	"github.com/magicwubiao/go-magic/internal/tool"
 	"github.com/magicwubiao/go-magic/pkg/log"
+	"github.com/magicwubiao/go-magic/pkg/types"
 )
 
 // Runtime 管理单个 Agent Plugin 的 MCP 连接生命周期。
@@ -533,6 +534,16 @@ func (r *Runtime) CallTool(ctx context.Context, serverName, toolName string, arg
 	return mgr.CallTool(ctx, r.key(serverName), toolName, args)
 }
 
+// CallToolResult 调用插件 MCP 工具并返回完整结果（含 structuredContent / _meta），
+// 供带交互卡片（MCP Apps）的工具在 Execute 里拼装 ToolRichResult。
+func (r *Runtime) CallToolResult(ctx context.Context, serverName, toolName string, args map[string]any) (*mcp.ToolCallResult, error) {
+	mgr := r.manager()
+	if mgr == nil {
+		return nil, fmt.Errorf("MCP manager is not configured")
+	}
+	return mgr.CallToolResult(ctx, r.key(serverName), toolName, args)
+}
+
 // MCPPluginTool 将插件 MCP 工具适配为 tool registry 可注册的形态。
 type MCPPluginTool struct {
 	pluginName string
@@ -560,8 +571,28 @@ func (t *MCPPluginTool) Schema() map[string]any {
 }
 
 // Execute 执行工具调用。
+//
+// 带 _meta.ui.resourceUri 的工具返回 *types.ToolRichResult（MCP Apps 交互卡片），
+// 其余返回纯文本结果。
 func (t *MCPPluginTool) Execute(ctx context.Context, args map[string]any) (any, error) {
-	return t.runtime.CallTool(ctx, t.serverName, t.tool.Name, args)
+	res, err := t.runtime.CallToolResult(ctx, t.serverName, t.tool.Name, args)
+	if err != nil {
+		return nil, err
+	}
+	if uri := t.tool.UIResourceURI(); uri != "" {
+		return &types.ToolRichResult{
+			Content: res.Text,
+			UI: &types.ToolUI{
+				ResourceURI:       uri,
+				Source:            "plugin",
+				Server:            t.runtime.key(t.serverName),
+				Tool:              t.tool.Name,
+				StructuredContent: res.StructuredContent,
+				Meta:              res.Meta,
+			},
+		}, nil
+	}
+	return res.Text, nil
 }
 
 // Timeout 实现 tool.TimeoutProvider：插件 MCP 工具与内置 MCP 工具同一口径

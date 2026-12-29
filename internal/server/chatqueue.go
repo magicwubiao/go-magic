@@ -1236,6 +1236,9 @@ func (s *Server) runQueuedTurn(sessionID string, queue *sessionQueue, ctx contex
 
 	var fullResponse strings.Builder
 	var toolSnapshots []types.ToolExecutionSnapshot
+	// 最近一次被 TOOL_START / TOOL_RESULT 更新的快照下标：TOOL_UI 紧跟在
+	// 对应 TOOL_RESULT 之后，用它精确定位同名并发调用的那一张卡片。
+	lastToolSnapshotIdx := -1
 	// 执行时间线：记录"文本段 ↔ 工具段"的发生顺序，落库后刷新页面仍能还原
 	// 思考/工具的穿插展示（与前端 streamingSegments 同构）。
 	var timelineSegs []types.TimelineSegment
@@ -1331,6 +1334,7 @@ func (s *Server) runQueuedTurn(sessionID string, queue *sessionQueue, ctx contex
 					ID: toolID, Name: toolName,
 					Args: truncateRunes(toolArgs, 4000), Status: "running", FileOps: extractFileOps(toolName, toolArgs, ""),
 				})
+				lastToolSnapshotIdx = len(toolSnapshots) - 1
 				// 时间线：先把当前已累积文本收成 text 段（end=当前长度），再插入工具段。
 				// 与前端 pushToolSegment 的顺序一致：先切文本、再记工具。
 				// end 用 **rune 数**：前端对 content 做 substring（按 UTF-16 码元），
@@ -1381,6 +1385,7 @@ func (s *Server) runQueuedTurn(sessionID string, queue *sessionQueue, ctx contex
 							toolSnapshots[i].Success = toolSuccess
 							toolSnapshots[i].Duration = toolDuration
 							toolSnapshots[i].Content = truncateRunes(strings.TrimSpace(toolContent), 4000)
+							lastToolSnapshotIdx = i
 							break
 						}
 					}
@@ -1399,6 +1404,36 @@ func (s *Server) runQueuedTurn(sessionID string, queue *sessionQueue, ctx contex
 						"duration": toolDuration,
 						"content":  broadcastContent,
 						"file_ops": extractFileOps(toolName, "{}", toolContent),
+					})
+					if queue.broadcast(turnEvent{data: "data: " + string(ev) + "\n\n"}) {
+						deliveredAny = true
+					}
+				}
+			}
+			return
+		}
+
+		if strings.Contains(chunk, ">>>TOOL_UI|") {
+			re := regexp.MustCompile(`>>>TOOL_UI\|([^|]+)\|([A-Za-z0-9+/=]+)<<<`)
+			if m := re.FindStringSubmatch(chunk); m != nil {
+				if ui := decodeToolUIPayload(m[2]); ui != nil && ui.ResourceURI != "" {
+					// 挂到刚刚更新的快照上（同名并发调用靠 lastToolSnapshotIdx 区分）
+					if lastToolSnapshotIdx >= 0 && lastToolSnapshotIdx < len(toolSnapshots) &&
+						toolSnapshots[lastToolSnapshotIdx].Name == m[1] {
+						toolSnapshots[lastToolSnapshotIdx].UI = ui
+					} else {
+						for i := len(toolSnapshots) - 1; i >= 0; i-- {
+							if toolSnapshots[i].Name == m[1] {
+								toolSnapshots[i].UI = ui
+								break
+							}
+						}
+					}
+					checkpoint(true, false, nil)
+					ev, _ := json.Marshal(map[string]interface{}{
+						"type": "tool_ui",
+						"name": m[1],
+						"ui":   ui,
 					})
 					if queue.broadcast(turnEvent{data: "data: " + string(ev) + "\n\n"}) {
 						deliveredAny = true

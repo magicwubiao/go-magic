@@ -1089,6 +1089,8 @@ func (m TUIModel) handleStreamMsg(msg streamMsg) (tea.Model, tea.Cmd) {
 			if content != "" {
 				m.streamBuf.WriteString(content)
 			}
+		} else if strings.Contains(msg.content, ">>>TOOL_UI|") {
+			// MCP Apps 卡片描述标记：TUI 不渲染交互卡片，静默丢弃即可
 		} else {
 			m.streamBuf.WriteString(msg.content)
 		}
