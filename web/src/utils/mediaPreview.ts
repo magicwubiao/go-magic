@@ -82,31 +82,113 @@ export function isLocalAbsolutePath(p: string): boolean {
 }
 
 /**
- * 判断 Markdown 图片地址是否指向本地文件系统绝对路径；是则返回规范化路径，
- * 否则返回 null（外链 / data: / blob: / 相对路径都交回 marked 默认渲染）。
+ * 把相对路径按 baseDir 拼成绝对路径（正斜杠，处理 `.` 与 `..`）。
+ * baseDir 与 rel 都先经 normalizeLocalPath 规范化；Windows 盘符保留在前。
  */
-export function localPathFromMarkdownHref(href?: string | null): string | null {
+export function joinLocalPath(baseDir: string, rel: string): string {
+  const nb = normalizeLocalPath(baseDir)
+  const relClean = normalizeLocalPath(rel)
+  if (!nb) return relClean
+  let root = ''
+  let baseRest = ''
+  const driveMatch = /^([A-Za-z]:)(\/.*)?$/.exec(nb)
+  if (driveMatch) {
+    root = driveMatch[1]
+    baseRest = driveMatch[2] || '/'
+  } else if (nb.startsWith('/')) {
+    baseRest = nb
+  } else {
+    return relClean.startsWith('/') ? relClean : `${nb.replace(/\/+$/, '')}/${relClean}`.replace(/\/{2,}/g, '/')
+  }
+  const parts = baseRest.split('/').filter(Boolean)
+  for (const seg of relClean.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length) parts.pop()
+      continue
+    }
+    parts.push(seg)
+  }
+  return `${root}/${parts.join('/')}`
+}
+
+/**
+ * 判断相对链接是否像文件（而不是锚点 / 域名 / 接口地址）：
+ * 仅用于 Markdown 链接渲染器，避免把 [文档](docs/a.md) 之外的
+ * [官网](example.com) 之类误当成工作区文件。
+ */
+export function looksLikeFilePath(href?: string | null): boolean {
+  if (!href) return false
+  const raw = href.trim()
+  if (!raw || raw.startsWith('#') || raw.startsWith('//') || raw.startsWith('/api/')) return false
+  let p = raw.split(/[?#]/)[0]
+  try {
+    p = decodeURIComponent(p)
+  } catch {
+    /* 保留原样 */
+  }
+  p = p.replace(/\\/g, '/')
+  const seg = p.split('/').filter(Boolean).pop() || ''
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(seg)
+  if (!m) return false
+  const ext = m[1].toLowerCase()
+  if (
+    !p.includes('/') &&
+    ['com', 'org', 'net', 'cn', 'io', 'dev', 'app', 'me', 'cc', 'co', 'edu', 'gov', 'tv', 'xyz', 'top', 'site', 'online', 'info', 'ai'].includes(ext)
+  ) {
+    return false
+  }
+  return true
+}
+
+/**
+ * 把 Markdown / HTML 里的地址解析成本地文件绝对路径；解析失败返回 null。
+ *
+ *  - 绝对路径（`C:\...`、`C:/...`、`/home/...`）与 `file://` → 规范化；
+ *  - 相对路径（`images/a.png`、`./a.png`、`../a.png`）→ 相对 baseDir 拼接，
+ *    没有 baseDir 时交回调用方按普通链接处理；
+ *  - 外链 / data: / blob: / 锚点 / 站内接口地址 → null。
+ */
+export function localPathFromMarkdownHref(href?: string | null, baseDir = ''): string | null {
   if (!href) return null
   const raw = href.trim()
   if (!raw) return null
-  if (/^(data:|blob:|https?:|mailto:|javascript:|ftp:)/i.test(raw)) return null
+  if (/^(data:|blob:|https?:|mailto:|javascript:|ftp:|tel:)/i.test(raw)) return null
+  if (raw.startsWith('#') || raw.startsWith('//')) return null
   // 站内接口路径不是本地文件（如 /api/uploads/...）
   if (raw.startsWith('/api/')) return null
   const isFileUrl = /^file:\/\//i.test(raw)
   const isWinAbs = /^[A-Za-z]:[\\/]/.test(raw)
   const isPosixAbs = raw.startsWith('/') && !raw.startsWith('//')
-  if (!isFileUrl && !isWinAbs && !isPosixAbs) return null
-  let p = normalizeLocalPath(raw)
-  // URL 编码（空格 %20、中文）还原成真实路径
-  if (/%[0-9A-Fa-f]{2}/.test(p)) {
+  if (isFileUrl || isWinAbs || isPosixAbs) {
+    let p = normalizeLocalPath(raw)
+    // URL 编码（空格 %20、中文）还原成真实路径
+    if (/%[0-9A-Fa-f]{2}/.test(p)) {
+      try {
+        p = decodeURIComponent(p)
+      } catch {
+        /* 非法转义保留原样 */
+      }
+    }
+    p = normalizeLocalPath(p)
+    return p && isLocalAbsolutePath(p) ? p : null
+  }
+  // 其他协议（git:、chrome: 等）不是本地文件
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return null
+  // 相对路径：必须知道基准目录（会话工作目录 / Markdown 文件所在目录）
+  const base = normalizeLocalPath(baseDir)
+  if (!base || !isLocalAbsolutePath(base)) return null
+  let rel = raw.split(/[?#]/)[0].replace(/\\/g, '/')
+  if (/%[0-9A-Fa-f]{2}/.test(rel)) {
     try {
-      p = decodeURIComponent(p)
+      rel = decodeURIComponent(rel)
     } catch {
       /* 非法转义保留原样 */
     }
   }
-  p = normalizeLocalPath(p)
-  return p && isLocalAbsolutePath(p) ? p : null
+  if (!rel) return null
+  const joined = joinLocalPath(base, rel)
+  return joined && isLocalAbsolutePath(joined) ? joined : null
 }
 
 // ---- 票据缓存 ----
@@ -206,31 +288,107 @@ export function extractToolMedia(tool: Pick<ToolCallEvent, 'name' | 'content'>):
   return out
 }
 
-// ---- Markdown 本地图片：渲染后补 src ----
+// ---- Markdown 本地媒体：渲染后补 src ----
 
 /**
- * 给容器里所有 `img[data-fs-path]`（由 localImageRenderer 生成的本地图片占位）
- * 异步换签并补上 src。已拿到 src 或正在加载的节点跳过，重复调用安全。
+ * 给容器里渲染出来的本地媒体节点异步换签并补上地址（重复调用安全）：
+ *
+ *  1. 渲染器产出的占位节点 `img[data-fs-path]` / `a[data-fs-path]`：
+ *     img 换 read 票据补 src，a 统一成 `#`（点击由调用方事件委托打开预览）；
+ *  2. 原始 HTML 里的媒体标签 `<video src>` / `<audio src>` / `<source src>` /
+ *     `<img src>` / `<video poster>`：本地绝对路径或相对 baseDir 的路径，
+ *     统一换票据写回原属性（`<video>` 原本是死地址 0:00，换签后即可播放）；
+ *  3. 原始 HTML 里的 `<a href>` 本地文件链接：改成 `data-fs-path` 占位，
+ *     点击走事件委托预览，而不是跳到失效的本地地址。
+ *
+ * 已拿到 src 或正在加载的节点跳过；baseDir 是相对路径的基准目录
+ * （聊天场景传会话工作目录，Markdown 文件预览传文件所在目录）。
  */
-export async function hydrateLocalMediaImages(root: HTMLElement | null): Promise<void> {
+export async function hydrateLocalMediaImages(root: HTMLElement | null, baseDir = ''): Promise<void> {
   if (!root) return
-  const imgs = Array.from(root.querySelectorAll<HTMLImageElement>('img[data-fs-path]'))
-  await Promise.all(
-    imgs.map(async (img) => {
-      if (img.getAttribute('src') || img.dataset.fsLoading === '1') return
-      const path = img.dataset.fsPath || ''
-      if (!path) return
-      img.dataset.fsLoading = '1'
-      try {
-        const url = await resolveMediaUrl(path)
-        if (!img.isConnected) return
-        img.src = url
-        img.dataset.fsHydrated = '1'
-        delete img.dataset.fsLoading
-      } catch {
-        img.classList.add('md-local-image--failed')
-        delete img.dataset.fsLoading
-      }
-    }),
-  )
+  const jobs: Array<Promise<void>> = []
+
+  const schedule = (
+    el: HTMLElement,
+    attr: 'src' | 'poster',
+    path: string,
+    opts: { isImage?: boolean; media?: boolean } = {},
+  ) => {
+    if (el.dataset.fsLoading === '1') return
+    el.dataset.fsLoading = '1'
+    const job = resolveMediaUrl(path)
+      .then((url) => {
+        if (!el.isConnected) return
+        if (el.tagName === 'A') {
+          el.setAttribute('data-fs-path', path)
+          el.setAttribute('href', '#')
+          el.classList.add('md-local-link')
+          return
+        }
+        el.setAttribute('data-fs-path', path)
+        el.setAttribute(attr, url)
+        if (opts.isImage) el.classList.add('md-local-image')
+        el.dataset.fsHydrated = '1'
+        // 原始 HTML 的 <video>/<audio>/<source> 在占位期间已经加载失败过，
+        // 换上新 src 后主动重载一次，避免停在 0:00 / error 状态
+        if (opts.media) {
+          const media = el.tagName === 'SOURCE' ? (el.parentElement as HTMLMediaElement | null) : (el as HTMLMediaElement)
+          try {
+            media?.load?.()
+          } catch {
+            /* 非媒体父节点时忽略 */
+          }
+        }
+      })
+      .catch(() => {
+        if (!el.isConnected) return
+        if (opts.isImage) el.classList.add('md-local-image--failed')
+      })
+      .finally(() => {
+        delete el.dataset.fsLoading
+      })
+    jobs.push(job)
+  }
+
+  // 1) 渲染器产出的占位节点：data-fs-path 已经是绝对路径
+  root.querySelectorAll<HTMLElement>('img[data-fs-path], a[data-fs-path]').forEach((el) => {
+    const path = normalizeLocalPath(el.dataset.fsPath || '')
+    if (!path || !isLocalAbsolutePath(path)) return
+    if (el.tagName === 'A') {
+      el.setAttribute('href', '#')
+      el.classList.add('md-local-link')
+      return
+    }
+    if (el.getAttribute('src')) return
+    schedule(el, 'src', path, { isImage: true })
+  })
+
+  // 2) 原始 HTML 里的媒体标签（<video>/<audio>/<source>/<img>/poster）
+  root.querySelectorAll<HTMLElement>('img[src], video[src], audio[src], source[src], video[poster]').forEach((el) => {
+    if (el.hasAttribute('data-fs-path')) return
+    const tag = el.tagName.toLowerCase()
+    const attr: 'src' | 'poster' = el.hasAttribute('src') ? 'src' : 'poster'
+    const raw = el.getAttribute(attr) || ''
+    if (!raw) return
+    if (/^(data:|blob:|https?:)/i.test(raw) || raw.startsWith('/api/')) return
+    const path = localPathFromMarkdownHref(raw, baseDir)
+    if (!path) return
+    schedule(el, attr, path, { isImage: tag === 'img', media: tag === 'video' || tag === 'audio' || tag === 'source' })
+  })
+
+  // 3) 原始 HTML 里的本地文件链接
+  root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
+    if (a.hasAttribute('data-fs-path')) return
+    const raw = a.getAttribute('href') || ''
+    if (!raw) return
+    const isAbs = /^[A-Za-z]:[\\/]/.test(raw) || /^file:\/\//i.test(raw) || (raw.startsWith('/') && !raw.startsWith('//'))
+    if (!isAbs && !looksLikeFilePath(raw)) return
+    const path = localPathFromMarkdownHref(raw, baseDir)
+    if (!path) return
+    a.setAttribute('data-fs-path', path)
+    a.setAttribute('href', '#')
+    a.classList.add('md-local-link')
+  })
+
+  await Promise.all(jobs)
 }

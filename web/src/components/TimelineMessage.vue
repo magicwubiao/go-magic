@@ -14,6 +14,7 @@
       v-if="finalContent && finalContent.trim()"
       :content="finalContent"
       :streaming="!!streaming"
+      :work-dir="workDir"
     />
   </div>
 </template>
@@ -29,6 +30,8 @@ const props = defineProps<{
   segments?: ReadonlyArray<unknown> | StreamSegment[]
   tools: ToolCallEvent[]
   streaming?: boolean
+  // 会话工作目录：传给最终回答的 Markdown 渲染器解析相对媒体路径
+  workDir?: string
 }>()
 
 // ---- segments 规范化 ----

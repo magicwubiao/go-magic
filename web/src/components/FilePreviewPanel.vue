@@ -364,6 +364,12 @@ import {
 import { marked } from 'marked'
 import * as sessionsApi from '@/api/sessions'
 import { useChatStore } from '@/stores/chat'
+import {
+  isLocalAbsolutePath,
+  localPathFromMarkdownHref,
+  looksLikeFilePath,
+  normalizeLocalPath,
+} from '@/utils/mediaPreview'
 
 // Office 文档预览（Flyfish 渲染器）按需加载：体积不小，只有真的预览到
 // docx/xlsx/pptx 等格式时才拉取这一块代码。
@@ -653,6 +659,119 @@ const imageDisplayStyle = computed(() => {
 const markdownHtml = ref('')
 let markdownTimer: ReturnType<typeof setTimeout> | null = null
 let markdownSeq = 0
+
+/** 相对路径按基准目录归一化（不解析盘符，只处理 . / ..）。 */
+function joinRelativeFSPath(baseDir: string, rel: string): string {
+  const parts = baseDir.split('/').filter(Boolean)
+  for (const seg of rel.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (parts.length) parts.pop()
+      continue
+    }
+    parts.push(seg)
+  }
+  return parts.join('/')
+}
+
+/**
+ * Markdown 预览里的本地媒体 / 文件链接换票据。
+ *
+ * iframe srcdoc 没有可靠 base URL，相对路径图片（images/a.png）、本地绝对
+ * 路径图片、原始 HTML 的 <video>/<audio>/<source> 以及指向本地文件的链接
+ * 都加载不了（表现为破图 / 0:00 播放器 / 点不动的链接）。这里在解析出的
+ * 惰性 DOM 上把地址换成本地文件 read 票据：
+ *  - 相对路径相对「当前 Markdown 文件所在目录」解析；fsPath 为工作区相对
+ *    路径时带 session_id 交给后端按工作目录解析，绝对路径则直接签绝对路径；
+ *  - 只改属性不改结构，脚本仍由 sandbox="" 的 iframe 禁止执行。
+ */
+async function rewriteMarkdownLocalMedia(bodyHtml: string, seq: number): Promise<string> {
+  if (!props.fsPath || !bodyHtml) return bodyHtml
+  const rawBase = normalizeLocalPath(props.fsPath)
+  const absMode = isLocalAbsolutePath(rawBase)
+  const slash = rawBase.lastIndexOf('/')
+  let baseDir = slash > 0 ? rawBase.slice(0, slash) : ''
+  if (absMode) {
+    // 盘符根目录：D:/b.md 取目录应得到 D:/ 而不是 D:
+    if (/^[A-Za-z]:$/.test(baseDir)) baseDir += '/'
+    else if (!baseDir && rawBase.startsWith('/')) baseDir = '/'
+  }
+  const workRelMode = !absMode && !!props.sessionId
+
+  // 把 href / src 解析成用于换票据的路径（绝对路径或相对工作目录路径）；不可处理返回 null
+  const toTicketPath = (rawHref: string): string | null => {
+    const raw = (rawHref || '').trim()
+    if (!raw) return null
+    if (/^(data:|blob:|https?:|mailto:|javascript:|ftp:|tel:)/i.test(raw)) return null
+    if (raw.startsWith('#') || raw.startsWith('//') || raw.startsWith('/api/')) return null
+    if (/^file:\/\//i.test(raw)) return localPathFromMarkdownHref(raw)
+    if (/^[A-Za-z]:[\\/]/.test(raw) || raw.startsWith('/')) return localPathFromMarkdownHref(raw)
+    // 相对路径：需要 Markdown 文件所在目录作为基准
+    if (!rawBase) return null
+    let rel = raw.split(/[?#]/)[0].replace(/\\/g, '/')
+    if (/%[0-9A-Fa-f]{2}/.test(rel)) {
+      try {
+        rel = decodeURIComponent(rel)
+      } catch {
+        /* 非法转义保留原样 */
+      }
+    }
+    if (!rel) return null
+    if (absMode) return localPathFromMarkdownHref(rel, baseDir)
+    if (!workRelMode) return null
+    return joinRelativeFSPath(baseDir, rel) || null
+  }
+
+  const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${bodyHtml}</body></html>`, 'text/html')
+  const body = doc.body
+  if (!body) return bodyHtml
+
+  const ticketCache = new Map<string, Promise<string>>()
+  const sign = (p: string): Promise<string> => {
+    const hit = ticketCache.get(p)
+    if (hit) return hit
+    // 绝对路径不带 sessionId（read 票据对任意绝对路径有效）；
+    // 相对路径必须带 sessionId 才能按会话工作目录解析
+    const req = sessionsApi
+      .getFSReadUrl(p, isLocalAbsolutePath(p) ? undefined : props.sessionId)
+      .catch(() => '')
+    ticketCache.set(p, req)
+    return req
+  }
+
+  const tasks: Array<Promise<void>> = []
+  const rewriteAttr = (el: Element, attr: string) => {
+    const raw = el.getAttribute(attr) || ''
+    const p = toTicketPath(raw)
+    if (!p) return
+    tasks.push(
+      sign(p).then((url) => {
+        if (url && seq === markdownSeq) el.setAttribute(attr, url)
+      }),
+    )
+  }
+
+  body.querySelectorAll('img[src], video[src], audio[src], source[src]').forEach((el) => rewriteAttr(el, 'src'))
+  body.querySelectorAll('video[poster]').forEach((el) => rewriteAttr(el, 'poster'))
+  // 指向本地文件的链接：换成 read 票据（外链 / 锚点不动）
+  body.querySelectorAll('a[href]').forEach((a) => {
+    const raw = (a.getAttribute('href') || '').trim()
+    if (!raw || raw.startsWith('#')) return
+    if (!looksLikeFilePath(raw) && !/^[A-Za-z]:[\\/]/.test(raw) && !/^file:\/\//i.test(raw)) return
+    rewriteAttr(a, 'href')
+  })
+
+  if (!tasks.length) return bodyHtml
+  await Promise.all(tasks)
+  if (seq !== markdownSeq) return ''
+  return body.innerHTML
+}
+
+// marked 不做消毒，因此渲染结果放进 sandbox="" 的 iframe（禁止脚本执行）。
+//
+// 不再用 computed 同步产出：marked.parse 是同步的，长文档会在真正需要渲染的
+// 那一刻卡住主线程（比如刚打开预览、或从源码视图切过来）。这里改成 watcher +
+// 短延迟，把解析放到当前渲染帧之后，并记录序号丢弃过期结果。
 function scheduleMarkdownRender() {
   if (markdownTimer) {
     clearTimeout(markdownTimer)
@@ -674,7 +793,10 @@ function scheduleMarkdownRender() {
     if (seq !== markdownSeq) return
     const body = marked.parse(text, { async: false }) as string
     if (seq !== markdownSeq) return
-    markdownHtml.value = `<!doctype html><html><head><meta charset="utf-8"><style>${MARKDOWN_PREVIEW_CSS}</style></head><body>${body}</body></html>`
+    void rewriteMarkdownLocalMedia(body, seq).then((finalBody) => {
+      if (seq !== markdownSeq || !finalBody) return
+      markdownHtml.value = `<!doctype html><html><head><meta charset="utf-8"><style>${MARKDOWN_PREVIEW_CSS}</style></head><body>${finalBody}</body></html>`
+    })
   }, 60)
 }
 watch([content, markdownRendered], scheduleMarkdownRender, { immediate: true })

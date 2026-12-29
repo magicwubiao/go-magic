@@ -386,6 +386,7 @@
                   :content="msg.content"
                   :segments="msg.streaming_timeline_snapshot"
                   :tools="messageToolCalls(msg)"
+                  :work-dir="chatStore.currentWorkDir"
                 />
                 <!-- 本轮变更的文件（仅写/删动作，按路径去重），仅展示头部提示 -->
                 <FileChangesBlock
@@ -446,6 +447,7 @@
                 :segments="chatStore.streamingSegments"
                 :tools="chatStore.toolCalls"
                 :streaming="chatStore.streaming"
+                :work-dir="chatStore.currentWorkDir"
               />
               <!-- 流式期间实时展示本轮已变更文件数量；done 后由后端 file_ops 接管 -->
               <FileChangesBlock :files="changedFiles()" />

@@ -10,7 +10,7 @@
 // 内置实现（mailto: 邮箱链接等仍由原逻辑处理）。
 
 import type { Tokens } from 'marked'
-import { localPathFromMarkdownHref } from './mediaPreview'
+import { localPathFromMarkdownHref, looksLikeFilePath } from './mediaPreview'
 
 // URL 字符集：排除空白、ASCII 引号/反引号/尖括号，以及常见中文标点区间。
 // \u3000-\u303F  CJK 符号和标点（、。〈〉《》【】〖〗等）
@@ -60,8 +60,9 @@ function escapeAttr(s: string): string {
 }
 
 /**
- * marked 的图片渲染器（覆盖默认实现）：
- * 本地绝对路径的图片（模型常写 `![...](C:/Users/.../a.png)`）直接当 src
+ * marked 的图片渲染器工厂（覆盖默认实现）：
+ * 本地绝对路径（模型常写 `![...](C:/Users/.../a.png)`）或相对基准目录
+ * （`![...](images/a.png)`，聊天场景基准 = 会话工作目录）的图片直接当 src
  * 浏览器加载不了（无权限、也没走票据），改成输出带 `data-fs-path` 的占位
  * <img>，由组件挂载后调 hydrateLocalMediaImages 异步换 read 票据补 src。
  * 其余地址返回 false，交回 marked 默认实现（保留 cleanUrl 等处理）。
@@ -69,9 +70,34 @@ function escapeAttr(s: string): string {
  * 注意：marked 传给渲染器的 text/title 已经做过 HTML 转义，可直接放进属性；
  * 只有 href 是原始值，写进 data-fs-path 前必须做属性转义。
  */
-export function localImageRenderer(href: string, title: string | null, text: string): string | false {
-  const localPath = localPathFromMarkdownHref(href)
-  if (!localPath) return false
-  const titleAttr = title ? ` title="${title}"` : ''
-  return `<img class="md-local-image" data-fs-path="${escapeAttr(localPath)}" alt="${text || ''}"${titleAttr}>`
+export function createLocalImageRenderer(getBaseDir: () => string) {
+  return (href: string, title: string | null, text: string): string | false => {
+    const localPath = localPathFromMarkdownHref(href, getBaseDir())
+    if (!localPath) return false
+    const titleAttr = title ? ` title="${title}"` : ''
+    return `<img class="md-local-image" data-fs-path="${escapeAttr(localPath)}" alt="${text || ''}"${titleAttr}>`
+  }
+}
+
+/** 固定基准目录为空：只处理绝对路径的调用方（思考体 / 定时任务输出等）。 */
+export const localImageRenderer = createLocalImageRenderer(() => '')
+
+/**
+ * marked 的链接渲染器工厂：本地文件的 Markdown 链接（`[clip3.mp4](D:\...)`、
+ * `[doc](docs/a.md)`）默认会渲染成浏览器打不开的 href；改成带 data-fs-path
+ * 的占位 <a>，点击由组件事件委托打开预览面板。普通外链 / 锚点 / 未给基准
+ * 目录的相对链接返回 false，交回 marked 默认实现。
+ */
+export function createLocalLinkRenderer(getBaseDir: () => string) {
+  return (href: string, title: string | null | undefined, text: string): string | false => {
+    const raw = (href || '').trim()
+    if (!raw) return false
+    const baseDir = getBaseDir()
+    // 绝对本地路径一定处理；相对路径仅在给了基准目录、且看起来是文件时处理
+    const localPath = localPathFromMarkdownHref(raw, baseDir)
+    if (!localPath) return false
+    if (!looksLikeFilePath(raw)) return false
+    const titleAttr = title ? ` title="${title}"` : ''
+    return `<a class="md-local-link" data-fs-path="${escapeAttr(localPath)}" href="#"${titleAttr}>${text}</a>`
+  }
 }

@@ -47,7 +47,7 @@ import { NCollapseTransition, NIcon } from 'naive-ui'
 import { Marked } from 'marked'
 import ReasoningBody from './ReasoningBody.vue'
 import { stripZeroWidth } from '@/utils/text'
-import { cjkSafeUrlTokenizer, localImageRenderer } from '@/utils/markdown'
+import { cjkSafeUrlTokenizer, createLocalImageRenderer, createLocalLinkRenderer } from '@/utils/markdown'
 import { baseNameOfPath, hydrateLocalMediaImages } from '@/utils/mediaPreview'
 import { usePreviewStore } from '@/stores/preview'
 import hljs from 'highlight.js/lib/core'
@@ -80,6 +80,9 @@ const props = defineProps<{
   emptyHint?: string
   // 是否单独展示"思考过程"折叠区（默认关闭；聊天主线把思考并入 ProcessBlock）。
   showThinking?: boolean
+  // 会话工作目录：Markdown 里的相对路径（images/a.png）以此为基准解析成本地文件。
+  // 未提供时相对路径按普通链接 / 默认渲染处理。
+  workDir?: string
 }>()
 
 const { t } = useI18n()
@@ -223,10 +226,18 @@ const codeRenderer = (code: string, lang?: string): string => {
   return `<div class="code-block">${copyBtn}<pre><code class="hljs${language ? ` language-${language}` : ''}">${highlighted}</code></pre></div>`
 }
 
+const baseDir = () => props.workDir || ''
+
 const marked = new Marked()
 marked.use({
-  // image：本地绝对路径图片改为占位 <img data-fs-path>，挂载后换票据补 src
-  renderer: { code: codeRenderer, image: localImageRenderer },
+  // image：本地绝对路径 / 相对工作目录的图片改为占位 <img data-fs-path>，
+  // 挂载后换票据补 src；link：本地文件链接改为占位 <a data-fs-path>，
+  // 点击走事件委托打开预览面板。
+  renderer: {
+    code: codeRenderer,
+    image: createLocalImageRenderer(baseDir),
+    link: createLocalLinkRenderer(baseDir),
+  },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
   gfm: true,
@@ -238,32 +249,48 @@ const renderedFinal = computed(() => {
   return marked.parse(stripZeroWidth(content)) as string
 })
 
-// ---- 本地图片换签 & 点击预览 ----
-// v-html 出来的节点绑不了 Vue 事件：换签走 DOM 查询，点击走事件委托。
+// ---- 本地媒体换签 & 点击预览 ----
+// v-html 出来的节点绑不了 Vue 事件：换签走 DOM 查询（含原始 HTML 的
+// <video>/<audio>/<img> 本地 src 与 <a href>），点击走事件委托。
 const finalEl = ref<HTMLElement | null>(null)
 const previewStore = usePreviewStore()
 
 watch(
-  renderedFinal,
+  [renderedFinal, () => props.workDir],
   () => {
-    hydrateLocalMediaImages(finalEl.value)
+    hydrateLocalMediaImages(finalEl.value, props.workDir || '')
   },
   { flush: 'post' },
 )
 
 onMounted(() => {
-  hydrateLocalMediaImages(finalEl.value)
+  hydrateLocalMediaImages(finalEl.value, props.workDir || '')
 })
+
+function openLocalPath(fsPath: string) {
+  if (!fsPath) return
+  const name = baseNameOfPath(fsPath)
+  previewStore.open({ fsPath, name, typeName: name })
+}
 
 function onFinalClick(e: MouseEvent) {
   const target = e.target as HTMLElement | null
-  const img = target?.closest?.('img.md-local-image') as HTMLImageElement | null
+  // 本地文件链接（Markdown 链接或原始 HTML <a>）：打开并排预览面板
+  const link = target?.closest?.('a.md-local-link, a[data-fs-path]') as HTMLAnchorElement | null
+  if (link) {
+    const fsPath = link.dataset.fsPath || ''
+    if (!fsPath) return
+    e.preventDefault()
+    openLocalPath(fsPath)
+    return
+  }
+  // 本地图片（渲染器占位或原始 HTML <img>）：打开预览
+  const img = target?.closest?.('img[data-fs-path]') as HTMLImageElement | null
   if (!img) return
   const fsPath = img.dataset.fsPath || ''
   if (!fsPath) return
   e.preventDefault()
-  const name = baseNameOfPath(fsPath)
-  previewStore.open({ fsPath, name, typeName: name })
+  openLocalPath(fsPath)
 }
 </script>
 
@@ -442,6 +469,21 @@ function onFinalClick(e: MouseEvent) {
 }
 .final-content :deep(img.md-local-image--failed) {
   opacity: 0.55;
+}
+/* 最终回答里的 <video>/<audio>（原始 HTML 标签）限宽，避免撑破气泡 */
+.final-content :deep(video),
+.final-content :deep(audio) {
+  max-width: 100%;
+  border-radius: 6px;
+  margin: 8px 0;
+}
+.final-content :deep(video) {
+  display: block;
+  max-height: 420px;
+  background: #000;
+}
+.final-content :deep(a.md-local-link) {
+  cursor: pointer;
 }
 
 .final-content :deep(.code-block) {
