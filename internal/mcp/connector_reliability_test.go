@@ -173,6 +173,67 @@ func TestStdioOnDeadFiresOnChildExit(t *testing.T) {
 	_ = tr.Close()
 }
 
+// TestStdioOnDeadFiresWhenRegisteredAfterExit 锁定"退出先于注册"的竞态：
+// 子进程启动后立刻退出时，readLoop 可能在 OnDead 之前就已读到 EOF 并退出。
+// 死亡必须按粘滞状态处理——迟到注册的回调要立即用 readErr 补发，且只发一次。
+func TestStdioOnDeadFiresWhenRegisteredAfterExit(t *testing.T) {
+	var cmd string
+	var args []string
+	if runtime.GOOS == "windows" {
+		cmd, args = "cmd", []string{"/c", "exit", "0"}
+	} else {
+		cmd, args = "sh", []string{"-c", "exit 0"}
+	}
+
+	tr, err := NewStdioTransport(cmd, args, nil)
+	if err != nil {
+		t.Fatalf("NewStdioTransport: %v", err)
+	}
+	defer tr.Close()
+
+	// 等 readLoop 确实把 readErr 记下来，模拟"注册晚于死亡"。
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		tr.mu.Lock()
+		dead := tr.readErr != nil
+		tr.mu.Unlock()
+		if dead {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	tr.mu.Lock()
+	dead := tr.readErr != nil
+	tr.mu.Unlock()
+	if !dead {
+		t.Fatal("child exit did not record a terminal read error")
+	}
+
+	var calls atomic.Int32
+	got := make(chan error, 2)
+	tr.OnDead(func(err error) {
+		calls.Add(1)
+		got <- err
+	})
+	tr.OnDead(func(err error) {
+		calls.Add(1)
+		got <- err
+	})
+
+	select {
+	case err := <-got:
+		if err == nil {
+			t.Fatal("late OnDead should carry the terminal error")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("late-registered OnDead never fired after link was already dead")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("death callback must fire exactly once, got %d", n)
+	}
+}
+
 // --- 5. automatic reconnect runs after a link failure ---
 
 func TestAutoReconnectScheduledAfterCallFailure(t *testing.T) {

@@ -47,6 +47,9 @@ type StdioTransport struct {
 	pending map[string]chan *JSONRPCResponse
 	readErr error // terminal read error, surfaced to all waiters
 	deadFn  func(error)
+	// deadNotified 表示死亡事件已经交出去过一次（readLoop 或迟到注册的
+	// OnDead 二者之一），保证回调不会被调用两次。
+	deadNotified bool
 }
 
 // requestIDString normalizes a JSON-RPC id (string or number) so it can be used
@@ -131,8 +134,15 @@ func (t *StdioTransport) readLoop(stdout io.Reader) {
 		if err != nil {
 			t.failAll(err)
 			// 链路死亡通知放锁外调用，且只调一次（failAll 已把 readErr 固定）。
+			// 若此刻还没有注册回调（子进程比 OnDead 注册还先退出），
+			// deadNotified 保持 false，迟到的 OnDead 会凭 readErr 立即补发。
 			t.mu.Lock()
 			fn := t.deadFn
+			if fn != nil && !t.deadNotified {
+				t.deadNotified = true
+			} else {
+				fn = nil
+			}
 			t.mu.Unlock()
 			if fn != nil {
 				fn(err)
@@ -255,10 +265,27 @@ func (t *StdioTransport) unregister(key string, ch chan *JSONRPCResponse) {
 }
 
 // OnDead registers the link-death callback (see DeadNotifier).
+//
+// 死亡状态是粘滞的：如果读循环已经因 EOF/读错误退出，而回调直到之后才
+// 注册（例如子进程启动后立刻退出，比上层注册 OnDead 更快），这里会立即
+// 用已记录的 readErr 补发一次。否则这个死亡事件会永远丢失，上层连接状态
+// 停在"活"直到下一次调用踩雷。每个 transport 至多通知一次。
 func (t *StdioTransport) OnDead(fn func(error)) {
+	if fn == nil {
+		return
+	}
 	t.mu.Lock()
 	t.deadFn = fn
+	var lateErr error
+	if t.readErr != nil && !t.deadNotified {
+		t.deadNotified = true
+		lateErr = t.readErr
+	}
 	t.mu.Unlock()
+	if lateErr != nil {
+		// 异步补发，避免回调里再调 Close/OnDead 时与调用方互锁。
+		go fn(lateErr)
+	}
 }
 
 // Close closes the stdio transport gracefully
