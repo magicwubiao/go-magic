@@ -779,10 +779,9 @@ func (s *Server) parseChatPayload(r *http.Request, sessionID string) (*parsedCha
 					// tools are sandboxed to the workdir and cannot reach the
 					// uploads root, so we copy the file over at stream time.
 					out.pendingMaterialize = append(out.pendingMaterialize, uploadToMaterialize{Name: f.Name, Src: candidate})
-					// Zip-based Office documents (xlsx/docx) are unreadable
-					// to the LLM as raw bytes — extract their text here so
-					// the model gets real content instead of hunting the
-					// filesystem for a file its tools cannot reach.
+					// Office/PDF/RTF 文档对 LLM 不可读（二进制/压缩容器）——在这里
+					// 抽取成纯文本，模型拿到真实内容而不是一段 base64，也不用再
+					// 去文件系统里找一个它够不到的文件。
 					if parsed, ok := parseOfficeText(f.Name, data); ok {
 						payloadText := fmt.Sprintf("（以下内容从附件 %s 自动提取）\n\n%s", f.Name, parsed)
 						out.contentParts = append(out.contentParts, types.ContentPart{
@@ -1517,10 +1516,28 @@ func mimeFromFilename(name string) string {
 		return "application/msword"
 	case ".docx":
 		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	case ".xls", ".xlsx":
+	case ".docm":
+		return "application/vnd.ms-word.document.macroEnabled.12"
+	case ".xls":
 		return "application/vnd.ms-excel"
-	case ".ppt", ".pptx":
+	case ".xlsx":
+		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case ".xlsm":
+		return "application/vnd.ms-excel.sheet.macroEnabled.12"
+	case ".ppt":
 		return "application/vnd.ms-powerpoint"
+	case ".pptx":
+		return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	case ".pptm":
+		return "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
+	case ".rtf":
+		return "application/rtf"
+	case ".odt":
+		return "application/vnd.oasis.opendocument.text"
+	case ".ods":
+		return "application/vnd.oasis.opendocument.spreadsheet"
+	case ".odp":
+		return "application/vnd.oasis.opendocument.presentation"
 	case ".zip":
 		return "application/zip"
 	}

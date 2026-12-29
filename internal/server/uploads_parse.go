@@ -1,11 +1,15 @@
 package server
 
-// Attachment text extraction for zip-based Office documents (xlsx/docx).
-// The LLM cannot read raw zip bytes, so convertFilePart falls back to
-// "binary — not readable" metadata and the model starts hunting for the
-// file on disk (where it cannot reach). We instead parse the XML inside
-// the container here and hand the model plain text. Hard caps keep
-// pathological workbooks from blowing up the context window.
+// Attachment text extraction for office documents.
+// The LLM cannot read raw binary containers (zip-based OOXML, PDF, RTF, OLE),
+// so convertFilePart falls back to "binary — not readable" metadata and the
+// model starts hunting for the file on disk (where it cannot reach). We instead
+// parse the container here and hand the model plain text. Hard caps keep
+// pathological documents from blowing up the context window.
+//
+// Supported: xlsx/xlsm, docx/docm, pptx/pptm/ppsx/potx, odt/ods/odp, rtf, pdf.
+// Legacy binary formats (.doc/.xls/.ppt) are detected and answered with an
+// actionable hint instead of a bare "binary" marker.
 
 import (
 	"archive/zip"
@@ -17,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -24,22 +29,75 @@ const (
 	officeMaxRows      = 500  // max rows per sheet
 	officeMaxRowCells  = 64   // max cells per row
 	officeMaxCellRunes = 2000 // max runes per cell value
+	officeMaxSlides    = 60   // max slides extracted per pptx
 	officeMaxOutBytes  = 96 << 10
 )
 
+// capOfficeText 把抽取结果限制在 officeMaxOutBytes 内（按 UTF-8 边界截断）。
+func capOfficeText(s string) string {
+	if len(s) <= officeMaxOutBytes {
+		return s
+	}
+	limit := officeMaxOutBytes
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit] + "\n…(内容过长已截断)\n"
+}
+
+// nonEmptyResult 把 (text, err) 收敛为 (text, ok)：空文本/报错都算未命中，
+// 让调用方回落到原有的二进制路径。
+func nonEmptyResult(s string, err error) (string, bool) {
+	if err != nil {
+		return "", false
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	return capOfficeText(s), true
+}
+
 // parseOfficeText dispatches by extension. ok=false means "not an office
 // doc / parse failed / nothing extracted" — the caller falls back to the
-// raw binary path.
+// raw binary path. For valid containers that yield no text (scanned PDF,
+// legacy OLE binary) we return an actionable hint with ok=true so the model
+// knows why it cannot see the content instead of guessing.
 func parseOfficeText(name string, data []byte) (string, bool) {
+	if len(data) == 0 {
+		return "", false
+	}
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".xlsx", ".xlsm":
-		if s, err := extractXLSXText(data); err == nil && strings.TrimSpace(s) != "" {
-			return s, true
-		}
-	case ".docx":
-		if s, err := extractDOCXText(data); err == nil && strings.TrimSpace(s) != "" {
-			return s, true
-		}
+		return nonEmptyResult(extractXLSXText(data))
+	case ".docx", ".docm":
+		return nonEmptyResult(extractDOCXText(data))
+	case ".pptx", ".pptm", ".ppsx", ".potx", ".potm":
+		return nonEmptyResult(extractPPTXText(data))
+	case ".odt", ".ods", ".odp":
+		return nonEmptyResult(extractODFText(data))
+	case ".rtf":
+		return nonEmptyResult(extractRTFText(data))
+	case ".pdf":
+		return parsePDFAttachment(data)
+	case ".doc", ".xls", ".ppt":
+		// 扩展名不可信：RTF 伪装成 .doc、OOXML 改名、OLE 复合文档都常见。
+		return parseLegacyOfficeAttachment(data)
+	}
+	return "", false
+}
+
+// parseLeafOfficeText 按容器类型分发已经打开过的 zip 文档（用于扩展名
+// 与真实内容不一致的场景，例如 .doc 实际是 docx）。kind 取 "docx" /
+// "xlsx" / "pptx"。
+func parseLeafOfficeText(kind string, data []byte) (string, bool) {
+	switch kind {
+	case "docx":
+		return nonEmptyResult(extractDOCXText(data))
+	case "xlsx":
+		return nonEmptyResult(extractXLSXText(data))
+	case "pptx":
+		return nonEmptyResult(extractPPTXText(data))
 	}
 	return "", false
 }
