@@ -45,7 +45,7 @@ func (dalleBackend) Available(cfg *ImageGenConfig) bool { return imageBackendHas
 
 func (dalleBackend) Generate(ctx context.Context, cfg *ImageGenConfig, req ImageRequest) (*ImageGenerationResult, error) {
 	t := &ImageGenerationTool{config: cfg}
-	return t.generateWithDALLE(ctx, req.Prompt, req.NegativePrompt, req.Style, req.Size, req.Count, req.Seed)
+	return t.generateWithDALLE(ctx, req.Prompt, req.NegativePrompt, req.Style, req.Size, req.Quality, req.Count, req.Seed)
 }
 
 // Edit 实现 ImageEditor：DALL-E 是 4 个内置后端里唯一支持编辑/变体的。

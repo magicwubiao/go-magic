@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +115,30 @@ func TestVideoAnalyzeWithoutVisionBackendIsHonest(t *testing.T) {
 		note, _ := m["analysis_note"].(string)
 		if note == "" || m["analysis"] != nil {
 			t.Fatalf("frames_extracted must carry an honest note and no analysis, got %v", m)
+		}
+	}
+}
+
+// 并发抽帧结果必须按时间顺序返回（frame_001..frame_N），不随完成先后变化。
+func TestExtractKeyFramesParallelKeepsChronologicalOrder(t *testing.T) {
+	isolateMediaEnv(t)
+	video := makeTestVideo(t)
+
+	duration, err := getVideoDuration(context.Background(), video)
+	if err != nil {
+		t.Fatalf("getVideoDuration: %v", err)
+	}
+	frames, err := extractKeyFrames(context.Background(), video, 6, duration)
+	if err != nil {
+		t.Fatalf("extractKeyFrames: %v", err)
+	}
+	if len(frames) != 6 {
+		t.Fatalf("frames = %d, want 6", len(frames))
+	}
+	for i, f := range frames {
+		want := fmt.Sprintf("frame_%03d.jpg", i+1)
+		if filepath.Base(f) != want {
+			t.Fatalf("frame[%d] = %s, want %s (order must be chronological)", i, filepath.Base(f), want)
 		}
 	}
 }

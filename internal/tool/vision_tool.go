@@ -335,10 +335,16 @@ func downloadImageToCache(ctx context.Context, imageURL string) (string, error) 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("HTTP error %d", resp.StatusCode)
 	}
-
-	body, err := io.ReadAll(resp.Body)
+	// URL 来自模型参数，不能无限读入内存：与 image_gen 下载共用同一个上限。
+	if resp.ContentLength > maxImageDownloadBytes {
+		return "", fmt.Errorf("image too large: %d bytes (limit %d)", resp.ContentLength, maxImageDownloadBytes)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxImageDownloadBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(body)) > maxImageDownloadBytes {
+		return "", fmt.Errorf("image exceeds %d bytes", maxImageDownloadBytes)
 	}
 
 	// Guess an extension from content type or URL.
@@ -351,7 +357,8 @@ func downloadImageToCache(ctx context.Context, imageURL string) (string, error) 
 
 	filename := fmt.Sprintf("img_%d%s", time.Now().UnixNano(), ext)
 	path := filepath.Join(cacheDir, filename)
-	if err := os.WriteFile(path, body, 0644); err != nil {
+	// 原子写：避免半截写入留下损坏的缓存文件
+	if err := writeMediaFileAtomic(path, body, 0644); err != nil {
 		return "", err
 	}
 	return path, nil

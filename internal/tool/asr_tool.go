@@ -144,7 +144,11 @@ func (t *ASRTool) Execute(ctx context.Context, params map[string]interface{}) (i
 		}
 		audioSource = "base64 data"
 	} else if audioURL, ok := params["audio_url"].(string); ok && audioURL != "" {
-		// 从 URL 下载（包级函数，不依赖 manager）
+		// 从 URL 下载（包级函数，不依赖 manager）；先做 SSRF 校验，
+		// 否则模型可以借此探测/抓取内网地址
+		if verr := validateURL(audioURL); verr != nil {
+			return nil, fmt.Errorf("invalid audio URL: %w", verr)
+		}
 		audioData, err = voice.DownloadAudio(ctx, audioURL)
 		if err != nil {
 			return nil, fmt.Errorf("failed to download audio: %w", err)
@@ -317,12 +321,18 @@ func (t *ASRAvailableProvidersTool) Execute(ctx context.Context, params map[stri
 		}
 	}
 
+	supportedLanguages := voice.GetSupportedLanguages(voiceConfig.Provider)
+	if info, ok := ProviderInfo(MediaKindSpeech, voiceConfig.Provider); ok &&
+		len(info.Languages) > 0 && len(supportedLanguages) == 1 && supportedLanguages[0] == "en" {
+		supportedLanguages = append([]string(nil), info.Languages...)
+	}
+
 	return map[string]interface{}{
 		"providers":           providersInfo,
 		"available_count":     availableCount,
 		"total_count":         len(providersInfo),
 		"active_provider":     voiceConfig.Provider,
-		"supported_languages": voice.GetSupportedLanguages(voiceConfig.Provider),
+		"supported_languages": supportedLanguages,
 	}, nil
 }
 
@@ -332,6 +342,8 @@ func getProviderDescription(name string) string {
 		"azure":      "Azure Speech Services - Microsoft's cloud-based speech services with extensive language support",
 		"google":     "Google Cloud Text-to-Speech/Speech-to-Text - Google's neural speech services",
 		"elevenlabs": "ElevenLabs - High-quality neural text-to-speech with voice cloning",
+		"cosyvoice":  "Alibaba CosyVoice (DashScope) - Chinese/English neural TTS",
+		"minimax":    "MiniMax Speech - TTS (speech-2.8) and ASR (asr-1.0)",
 	}
 	if desc, ok := descriptions[name]; ok {
 		return desc
@@ -376,7 +388,7 @@ func NewTTSAvailableVoicesTool() *TTSAvailableVoicesTool {
 					"provider": map[string]interface{}{
 						"type":        "string",
 						"description": "TTS provider",
-						"enum":        []string{"openai", "azure", "google", "elevenlabs"},
+						"enum":        []string{"openai", "azure", "google", "elevenlabs", "cosyvoice", "minimax"},
 						"default":     "openai",
 					},
 					"language": map[string]interface{}{
@@ -404,6 +416,17 @@ func (t *TTSAvailableVoicesTool) Execute(ctx context.Context, params map[string]
 
 	voices := voice.GetAvailableVoices(provider, language)
 	supportedLanguages := voice.GetSupportedLanguages(provider)
+	// voice 包只覆盖 openai/elevenlabs/azure/google；cosyvoice / minimax 是注册表里
+	// 的内置语音后端，voice.GetAvailableVoices 会回落成 ["default"]、语言回落成
+	// ["en"]——对模型毫无信息量。用 catalog 的默认音色 / 语言兜底。
+	if info, ok := ProviderInfo(MediaKindSpeech, provider); ok {
+		if len(voices) == 1 && voices[0] == "default" && info.DefaultVoice != "" {
+			voices = []string{info.DefaultVoice}
+		}
+		if len(info.Languages) > 0 && len(supportedLanguages) == 1 && supportedLanguages[0] == "en" {
+			supportedLanguages = append([]string(nil), info.Languages...)
+		}
+	}
 
 	result := map[string]interface{}{
 		"provider":            provider,
@@ -483,6 +506,9 @@ func (t *AudioPlayTool) Execute(ctx context.Context, params map[string]interface
 		}
 		audioSource = "base64 data"
 	} else if audioURL, ok := params["audio_url"].(string); ok && audioURL != "" {
+		if verr := validateURL(audioURL); verr != nil {
+			return nil, fmt.Errorf("invalid audio URL: %w", verr)
+		}
 		audioData, err = manager.DownloadAudio(ctx, audioURL)
 		if err != nil {
 			return nil, fmt.Errorf("failed to download audio: %w", err)
@@ -557,6 +583,11 @@ func (t *AudioDownloadTool) Execute(ctx context.Context, params map[string]inter
 
 	manager := voice.NewManager(nil)
 
+	// 先做 SSRF 校验：url 来自模型参数，不能直接抓内网地址
+	if verr := validateURL(url); verr != nil {
+		return nil, fmt.Errorf("invalid audio URL: %w", verr)
+	}
+
 	// 下载音频
 	audioData, err := manager.DownloadAudio(ctx, url)
 	if err != nil {
@@ -593,8 +624,8 @@ func (t *AudioDownloadTool) Execute(ctx context.Context, params map[string]inter
 		return nil, fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// 保存文件
-	if err := os.WriteFile(absPath, audioData, 0644); err != nil {
+	// 原子写：避免进程中断留下半截音频
+	if err := writeMediaFileAtomic(absPath, audioData, 0644); err != nil {
 		return nil, fmt.Errorf("failed to save audio: %w", err)
 	}
 
@@ -604,21 +635,30 @@ func (t *AudioDownloadTool) Execute(ctx context.Context, params map[string]inter
 		play = p
 	}
 
+	played := false
+	playError := ""
 	if play {
-		if err := voice.PlayAudio(audioData); err != nil {
-			fmt.Printf("Warning: failed to play audio: %v\n", err)
+		if perr := voice.PlayAudio(audioData); perr != nil {
+			// 播放失败不影响已落盘的产物，但要如实回显而不是吞掉
+			playError = perr.Error()
+		} else {
+			played = true
 		}
 	}
 
 	duration := voice.GetAudioDuration(audioData, format)
 
-	return map[string]interface{}{
+	result := map[string]interface{}{
 		"status":       "success",
 		"url":          url,
 		"output_path":  absPath,
 		"format":       format,
 		"duration_sec": duration,
 		"file_size":    len(audioData),
-		"played":       play,
-	}, nil
+		"played":       played,
+	}
+	if playError != "" {
+		result["play_error"] = playError
+	}
+	return result, nil
 }

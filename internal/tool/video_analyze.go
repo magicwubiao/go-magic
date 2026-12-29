@@ -2,12 +2,14 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/magicwubiao/go-magic/pkg/config"
@@ -218,6 +220,10 @@ func getVideoDuration(ctx context.Context, videoPath string) (float64, error) {
 
 	output, err := cmd.Output()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return 0, fmt.Errorf("ffprobe is required for video analysis but is not installed; " +
+				"install ffmpeg (which bundles ffprobe): https://ffmpeg.org/download.html")
+		}
 		return 0, fmt.Errorf("ffprobe failed: %w", err)
 	}
 
@@ -233,7 +239,11 @@ func getVideoDuration(ctx context.Context, videoPath string) (float64, error) {
 	return duration, nil
 }
 
-// extractKeyFrames 从视频中均匀提取 count 帧，返回实际落盘的帧路径。
+// extractKeyFrames 从视频中均匀提取 count 帧，返回按时间顺序落盘的帧路径。
+//
+// 抽帧是互相独立的 ffmpeg 进程（-ss 在 -i 之前是快速定位），并发跑能把
+// 长视频多帧的等待时间从 N×单帧降到接近单帧；并发度设上限避免一次起
+// 十几个 ffmpeg 抢 CPU/内存。结果按帧下标回填，顺序不随完成先后变化。
 func extractKeyFrames(ctx context.Context, videoPath string, count int, duration float64) ([]string, error) {
 	if duration <= 0 {
 		return nil, fmt.Errorf("invalid video duration")
@@ -244,32 +254,65 @@ func extractKeyFrames(ctx context.Context, videoPath string, count int, duration
 		return nil, err
 	}
 
-	var frames []string
-	interval := duration / float64(count+1)
+	const maxParallel = 4
+	workers := count
+	if workers > maxParallel {
+		workers = maxParallel
+	}
+	if workers < 1 {
+		workers = 1
+	}
 
+	results := make([]string, count)
+	lastErr := make([]error, count)
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, workers)
+
+	interval := duration / float64(count+1)
 	for i := 1; i <= count; i++ {
+		i := i
 		timestamp := interval * float64(i)
 		framePath := filepath.Join(dir, fmt.Sprintf("frame_%03d.jpg", i))
 
-		cmd := exec.CommandContext(ctx, "ffmpeg",
-			"-ss", fmt.Sprintf("%.3f", timestamp),
-			"-i", videoPath,
-			"-frames:v", "1",
-			"-q:v", "2",
-			"-y", // 覆盖已存在的文件
-			framePath)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
 
-		if err := cmd.Run(); err != nil {
-			// 单帧提取失败不影响其他帧
-			continue
-		}
+			cmd := exec.CommandContext(ctx, "ffmpeg",
+				"-ss", fmt.Sprintf("%.3f", timestamp),
+				"-i", videoPath,
+				"-frames:v", "1",
+				"-q:v", "2",
+				"-y", // 覆盖已存在的文件
+				framePath)
+			if err := cmd.Run(); err != nil {
+				// 单帧提取失败不影响其他帧，只记录错误用于全失败时诊断
+				lastErr[i-1] = err
+				return
+			}
+			// 检查文件是否真的生成了
+			if info, statErr := os.Stat(framePath); statErr == nil && info.Size() > 0 {
+				results[i-1] = framePath
+			}
+		}()
+	}
+	wg.Wait()
 
-		// 检查文件是否真的生成了
-		if info, statErr := os.Stat(framePath); statErr == nil && info.Size() > 0 {
-			frames = append(frames, framePath)
+	frames := make([]string, 0, count)
+	for _, p := range results {
+		if p != "" {
+			frames = append(frames, p)
 		}
 	}
-
+	if len(frames) == 0 {
+		for _, e := range lastErr {
+			if e != nil {
+				return nil, fmt.Errorf("every frame extraction failed (last error: %v)", e)
+			}
+		}
+	}
 	return frames, nil
 }
 

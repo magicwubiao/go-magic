@@ -269,18 +269,22 @@ func (t *TTSTool) Execute(ctx context.Context, params map[string]interface{}) (i
 	}
 
 	// 如果需要播放
+	played := false
+	playError := ""
 	if play {
-		if err := manager.PlayAudio(result.Audio); err != nil {
-			// 播放失败不返回错误，只是警告
-			fmt.Printf("Warning: failed to play audio: %v\n", err)
+		if perr := manager.PlayAudio(result.Audio); perr != nil {
+			// 播放失败不返回错误，但要如实回显（此前只打一行日志且 played 仍为 true）
+			playError = perr.Error()
+		} else {
+			played = true
 		}
 	}
 
 	// 返回结果
-	return map[string]interface{}{
+	output := map[string]interface{}{
 		"status":       "success",
 		"text":         text,
-		"text_length":  len(text),
+		"text_length":  len([]rune(text)),
 		"word_count":   len(strings.Fields(text)),
 		"provider":     result.Provider,
 		"voice":        voiceName,
@@ -291,6 +295,10 @@ func (t *TTSTool) Execute(ctx context.Context, params map[string]interface{}) (i
 		"format":       result.Format,
 		"duration_sec": result.Duration,
 		"file_size":    len(result.Audio),
-		"played":       play,
-	}, nil
+		"played":       played,
+	}
+	if playError != "" {
+		output["play_error"] = playError
+	}
+	return output, nil
 }

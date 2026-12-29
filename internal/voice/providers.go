@@ -3,6 +3,7 @@ package voice
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -907,49 +908,78 @@ func GetSupportedLanguages(provider string) []string {
 	}
 }
 
-// PlayAudio plays audio using system audio player
+// PlayAudio plays audio using system audio player.
+//
+// 临时文件按真实格式带扩展名（此前一律 .mp3，WAV/OGG 在部分播放器上会被
+// 当成损坏文件）；Windows 下的等待时长改为按音频实际时长计算，不再固定
+// Start-Sleep -Seconds 10 —— 一句 2 秒的播报以前也要阻塞 10 秒。
 func PlayAudio(audio []byte) error {
+	if len(audio) == 0 {
+		return fmt.Errorf("audio data is empty")
+	}
+	format := DetectAudioFormat(audio)
+	ext := ".mp3"
+	switch format {
+	case "wav", "ogg", "flac", "m4a":
+		ext = "." + format
+	}
 	// Save to temp file
-	tmpFile, err := os.CreateTemp("", "magic-audio-*.mp3")
+	tmpFile, err := os.CreateTemp("", "magic-audio-*"+ext)
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
-	defer os.Remove(tmpFile.Name())
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
 
 	if _, err := tmpFile.Write(audio); err != nil {
 		tmpFile.Close()
 		return fmt.Errorf("failed to write audio: %w", err)
 	}
-	tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("failed to close temp audio: %w", err)
+	}
 
 	// Play based on OS
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("afplay", tmpFile.Name())
+		cmd = exec.Command("afplay", tmpPath)
 	case "linux":
 		// Try different players
 		if _, err := exec.LookPath("mpg123"); err == nil {
-			cmd = exec.Command("mpg123", "-q", tmpFile.Name())
+			cmd = exec.Command("mpg123", "-q", tmpPath)
 		} else if _, err := exec.LookPath("mpg321"); err == nil {
-			cmd = exec.Command("mpg321", "-q", tmpFile.Name())
+			cmd = exec.Command("mpg321", "-q", tmpPath)
 		} else if _, err := exec.LookPath("ffplay"); err == nil {
-			cmd = exec.Command("ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmpFile.Name())
+			cmd = exec.Command("ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmpPath)
 		} else if _, err := exec.LookPath("paplay"); err == nil {
-			cmd = exec.Command("paplay", tmpFile.Name())
+			cmd = exec.Command("paplay", tmpPath)
 		} else {
 			return fmt.Errorf("no audio player found (tried mpg123, mpg321, ffplay, paplay)")
 		}
 	case "windows":
-		// Use PowerShell to play audio
-		psCmd := fmt.Sprintf(`Add-Type -AssemblyName presentationCore; $player = New-Object System.Windows.Media.MediaPlayer; $player.Open("%s"); $player.Play(); Start-Sleep -Seconds 10`, tmpFile.Name())
-		cmd = exec.Command("powershell", "-c", psCmd)
+		// 用 PowerShell 调 MediaPlayer 播放，按估算时长等待（下限 1.5s、上限 300s），
+		// 路径用单引号字面量并转义单引号，避免路径里的 ' 截断脚本。
+		waitMs := int(GetAudioDuration(audio, format)*1000) + 800
+		if waitMs < 1500 {
+			waitMs = 1500
+		}
+		if waitMs > 300000 {
+			waitMs = 300000
+		}
+		psPath := strings.ReplaceAll(tmpPath, "'", "''")
+		psCmd := fmt.Sprintf(`Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Open('%s'); $p.Play(); Start-Sleep -Milliseconds %d; $p.Close()`, psPath, waitMs)
+		cmd = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psCmd)
 	default:
 		return fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
 	}
 
 	return cmd.Run()
 }
+
+// MaxAudioDownloadBytes 是音频下载的体积上限：64MB 约等于 1 小时 128kbps mp3，
+// 既覆盖正常音频场景，也挡住指向大文件的 URL 把内存打满。
+const MaxAudioDownloadBytes = 64 << 20
 
 // DownloadAudio downloads audio from URL
 func DownloadAudio(ctx context.Context, url string) ([]byte, error) {
@@ -970,8 +1000,18 @@ func DownloadAudio(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %s", resp.Status)
 	}
+	if resp.ContentLength > MaxAudioDownloadBytes {
+		return nil, fmt.Errorf("audio too large: %d bytes (limit %d)", resp.ContentLength, MaxAudioDownloadBytes)
+	}
 
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxAudioDownloadBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read audio data: %w", err)
+	}
+	if int64(len(data)) > MaxAudioDownloadBytes {
+		return nil, fmt.Errorf("audio exceeds %d bytes", MaxAudioDownloadBytes)
+	}
+	return data, nil
 }
 
 // DetectAudioFormat detects audio format from data
@@ -1044,18 +1084,114 @@ func ConvertAudioFormat(input []byte, outputFormat string) ([]byte, error) {
 	return os.ReadFile(outputPath)
 }
 
-// GetAudioDuration estimates audio duration in seconds
+// GetAudioDuration estimates audio duration in seconds.
+//
+// WAV 解析 RIFF/fmt/data 头拿到精确字节率；MP3 解析首个 MPEG Layer III 帧头
+// 的码率按 CBR 计算（跳过 ID3v2 标签）。解析不出来时才回落到旧的字节率估算，
+// 不再把 24kHz 单声道 WAV 按 44.1kHz 立体声算成一半时长。
 func GetAudioDuration(audio []byte, format string) float64 {
-	switch format {
-	case "mp3":
-		// Rough estimate: 128 kbps = 16 KB/s
-		return float64(len(audio)) / 16000.0
+	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "wav":
-		// Assume 16-bit stereo 44.1kHz = 176.4 KB/s
+		if d, ok := wavDuration(audio); ok {
+			return d
+		}
 		return float64(len(audio)) / 176400.0
+	case "mp3":
+		if d, ok := mp3Duration(audio); ok {
+			return d
+		}
+		return float64(len(audio)) / 16000.0
 	default:
 		return float64(len(audio)) / 16000.0
 	}
+}
+
+// wavDuration 解析 WAV 头：duration = data Chunk 字节数 / byteRate。
+// 流式写入的 WAV 可能把 data size 写成 0 或 0xFFFFFFFF，此时按剩余字节算。
+func wavDuration(data []byte) (float64, bool) {
+	if len(data) < 12 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		return 0, false
+	}
+	var byteRate, dataSize uint32
+	off := 12
+	for off+8 <= len(data) {
+		id := string(data[off : off+4])
+		size := binary.LittleEndian.Uint32(data[off+4 : off+8])
+		body := off + 8
+		switch id {
+		case "fmt ":
+			// fmt chunk: audioFormat(2) channels(2) sampleRate(4) byteRate(4) ...
+			if body+16 <= len(data) {
+				byteRate = binary.LittleEndian.Uint32(data[body+8 : body+12])
+			}
+		case "data":
+			remaining := len(data) - body
+			if remaining < 0 {
+				remaining = 0
+			}
+			if size == 0 || size == 0xFFFFFFFF || int(size) > remaining {
+				size = uint32(remaining)
+			}
+			dataSize = size
+			off = len(data) // 拿到 data 即可停止
+			continue
+		}
+		step := int64(8) + int64(size)
+		if size%2 == 1 {
+			step++ // RIFF chunk 按偶数字节对齐
+		}
+		if step <= 0 || int64(off)+step > int64(len(data)) {
+			break
+		}
+		off += int(step)
+	}
+	if byteRate == 0 || dataSize == 0 {
+		return 0, false
+	}
+	return float64(dataSize) / float64(byteRate), true
+}
+
+// mp3BitrateV1L3 / mp3BitrateV2L3 是 MPEG Layer III 的码率表（kbps），
+// 下标是帧头里的 bitrate index（0 表示 free、15 表示非法）。
+var (
+	mp3BitrateV1L3 = [16]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}
+	mp3BitrateV2L3 = [16]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}
+)
+
+// mp3Duration 解析首个 MPEG Layer III 帧头的码率，按 CBR 计算时长。
+func mp3Duration(data []byte) (float64, bool) {
+	off := 0
+	// 跳过 ID3v2 标签（10 字节头 + syncsafe 长度）
+	if len(data) > 10 && string(data[0:3]) == "ID3" {
+		size := int(data[6]&0x7F)<<21 | int(data[7]&0x7F)<<14 | int(data[8]&0x7F)<<7 | int(data[9]&0x7F)
+		off = 10 + size
+	}
+	for off+4 <= len(data) {
+		if data[off] != 0xFF || data[off+1]&0xE0 != 0xE0 {
+			off++
+			continue
+		}
+		b1, b2 := data[off+1], data[off+2]
+		version := (b1 >> 3) & 0x03 // 3 = MPEG1, 2 = MPEG2, 0 = MPEG2.5, 1 = 保留
+		layer := (b1 >> 1) & 0x03   // 1 = Layer III
+		bitrateIdx := int(b2 >> 4)
+		if version == 1 || layer != 1 || bitrateIdx == 0 || bitrateIdx == 15 {
+			off++
+			continue
+		}
+		var bitrate int
+		if version == 3 {
+			bitrate = mp3BitrateV1L3[bitrateIdx]
+		} else {
+			bitrate = mp3BitrateV2L3[bitrateIdx]
+		}
+		if bitrate <= 0 {
+			off++
+			continue
+		}
+		return float64(len(data)-off) * 8 / float64(bitrate*1000), true
+	}
+	return 0, false
 }
 
 // ValidateAudio validates audio data

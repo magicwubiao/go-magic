@@ -43,8 +43,11 @@ type ImageRequest struct {
 	NegativePrompt string
 	Style          string
 	Size           string
-	Count          int
-	Seed           *int
+	// Quality 是渲染质量档位（GPT Image: low/medium/high/xhigh/max）。
+	// 空表示由后端按默认或风格决定，不了解 quality 的后端忽略即可。
+	Quality string
+	Count   int
+	Seed    *int
 
 	// InputImage 是图生图 / 编辑场景的输入图字节（image_edit 用）。
 	// 文生图时为空。后端不支持编辑时返回明确错误，而不是静默忽略。

@@ -176,15 +176,22 @@ func (t *TTSTool) synthesizeWithBackend(ctx context.Context, synth TTSBackend, c
 		}
 	}
 
-	if err := os.WriteFile(outPath, data, 0644); err != nil {
+	// 原子写：避免中途失败留下半截音频被当成完整产物
+	if err := writeMediaFileAtomic(outPath, data, 0644); err != nil {
 		return nil, fmt.Errorf("failed to save audio: %w", err)
 	}
+	played := false
+	playError := ""
 	if call.play {
-		// 播放失败不影响产物，与内置路径一致
-		_ = voice.PlayAudio(data)
+		// 播放失败不影响产物，但要如实回显，不能谎报 played=true
+		if perr := voice.PlayAudio(data); perr != nil {
+			playError = perr.Error()
+		} else {
+			played = true
+		}
 	}
 
-	return map[string]interface{}{
+	result := map[string]interface{}{
 		"status":      "success",
 		"text":        call.text,
 		"text_length": len([]rune(call.text)),
@@ -196,8 +203,12 @@ func (t *TTSTool) synthesizeWithBackend(ctx context.Context, synth TTSBackend, c
 		"output_path": outPath,
 		"format":      actual,
 		"file_size":   len(data),
-		"played":      call.play,
-	}, nil
+		"played":      played,
+	}
+	if playError != "" {
+		result["play_error"] = playError
+	}
+	return result, nil
 }
 
 // transcribeWithBackend 走注册表后端做语音识别。

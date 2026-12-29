@@ -90,9 +90,10 @@ func NewVideoGenerationTool(config *VideoGenConfig) *VideoGenerationTool {
 			"video_generate",
 			"Generate short videos from a text prompt (and optionally a first-frame image) using AI. "+
 				"Providers: dashscope (Alibaba wan), volcengine (Seedance), kling (Kuaishou Kling), "+
-				"runway (Runway Gen-4), minimax (Hailuo H3). Pick the provider by what the user's account "+
-				"has, and by capability: Runway only renders 5 or 10 second clips; Kling and MiniMax need a "+
-				"public URL for image-to-video while volcengine and runway accept local files. "+
+				"runway (Runway Gen-4), minimax (Hailuo H3). All built-in providers accept a local "+
+				"first-frame image via image_path (inlined as base64/Data URI) as well as a public "+
+				"image_url. Pick the provider by what the user's account has, and by capability: Runway "+
+				"only renders 5 or 10 second clips. "+
 				"Only the provider configured in Settings has credentials, so do not switch provider "+
 				"on your own to work around a capability limit — report the limit instead. "+
 				"Generation typically takes 1-5 minutes; the tool polls the provider and saves the MP4 locally. "+
@@ -111,7 +112,7 @@ func NewVideoGenerationTool(config *VideoGenConfig) *VideoGenerationTool {
 					},
 					"image_path": map[string]interface{}{
 						"type":        "string",
-						"description": "Local path of a first-frame image for image-to-video. All built-in providers accept local files (base64 inline; kling sends the raw string, the rest send a data URI); providers without an inline path reject it with a hint to pass image_url instead.",
+						"description": "Local path of a first-frame image for image-to-video. All built-in providers accept local files (base64 inline; kling sends the raw string, the rest send a data URI).",
 					},
 					"model": map[string]interface{}{
 						"type":        "string",

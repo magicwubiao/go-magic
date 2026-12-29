@@ -71,6 +71,9 @@ type BuiltinProviderInfo struct {
 	// 这种厂商 DefaultVoice 必须留空：写死一个值就是在说谎，也是前端"预填音色"
 	// 会把默认值钉死在上一门语言上的原因。
 	VoiceFollowsLanguage bool `json:"voice_follows_language,omitempty"`
+	// Languages 是语音类厂商支持的语言（仅 cosyvoice / minimax 这类不在
+	// voice.Manager 里的后端需要填；其余厂商由 voice.GetSupportedLanguages 给）。
+	Languages []string `json:"languages,omitempty"`
 	// Notes 是一句使用约束（英文，进工具描述与文档，不进 UI 正文）。
 	Notes string `json:"notes,omitempty"`
 }
@@ -336,6 +339,7 @@ var builtinProviderCatalog = []BuiltinProviderInfo{
 		KeyHint:        "sk-... （百炼 API-KEY，与通义万相通用）",
 		Capabilities:   []string{CapTextToSpeech},
 		DefaultVoice:   "longxiaochun_v2",
+		Languages:      []string{"zh-CN", "en-US"},
 		Notes:          "Voice IDs are model-specific: cosyvoice-v2 uses longxiaochun_v2, v3 uses longanhuan.",
 	},
 	{
@@ -355,6 +359,7 @@ var builtinProviderCatalog = []BuiltinProviderInfo{
 		KeyHint:        "MiniMax API key + GroupId（控制台接口密钥页同一页；海外账号把接口地址改成 https://api.minimax.io）",
 		Capabilities:   []string{CapTextToSpeech, CapSpeechToText},
 		DefaultVoice:   "male-qn-qingse",
+		Languages:      []string{"zh-CN", "en-US", "ja-JP", "ko-KR"},
 		Notes: "GroupId is required for TTS only (voice.providers.minimax.group_id or MINIMAX_GROUP_ID env); " +
 			"TTS response audio is hex-encoded and decoded by the kernel. ASR uses model asr-1.0 via /v1/speech_to_text " +
 			"(no GroupId; audio up to 500s and 50MB per request).",

@@ -69,7 +69,7 @@ func NewImageGenerationTool(config *ImageGenConfig) *ImageGenerationTool {
 	return &ImageGenerationTool{
 		BaseTool: *NewBaseTool(
 			"image_gen",
-			"Generate images from text descriptions using AI. Supports multiple providers (DALL-E, Stable Diffusion, Midjourney). Creates high-quality images based on detailed prompts with various styles and sizes.",
+			"Generate images from text descriptions using AI. Supports multiple providers (OpenAI GPT Image, Stable Diffusion, Midjourney, Together AI, MiniMax). Creates high-quality images based on detailed prompts with various styles and sizes.",
 			map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
@@ -99,6 +99,11 @@ func NewImageGenerationTool(config *ImageGenConfig) *ImageGenerationTool {
 						"description": "Number of images to generate (1-4).",
 						"minimum":     1,
 						"maximum":     4,
+					},
+					"quality": map[string]interface{}{
+						"type":        "string",
+						"description": "Rendering quality (GPT Image models: low, medium, high, xhigh, max). Omit to use the provider default; realistic/photo styles default to high.",
+						"enum":        []string{"low", "medium", "high", "xhigh", "max"},
 					},
 					"seed": map[string]interface{}{
 						"type":        "number",
@@ -141,6 +146,11 @@ func (t *ImageGenerationTool) Execute(ctx context.Context, params map[string]int
 	negativePrompt := ""
 	if np, ok := params["negative_prompt"].(string); ok {
 		negativePrompt = np
+	}
+
+	quality := ""
+	if q, ok := params["quality"].(string); ok {
+		quality = strings.ToLower(strings.TrimSpace(q))
 	}
 
 	style := t.config.DefaultStyle
@@ -246,6 +256,7 @@ func (t *ImageGenerationTool) Execute(ctx context.Context, params map[string]int
 		NegativePrompt: negativePrompt,
 		Style:          style,
 		Size:           size,
+		Quality:        quality,
 		Count:          count,
 		Seed:           seed,
 	})
@@ -266,6 +277,7 @@ func (t *ImageGenerationTool) Execute(ctx context.Context, params map[string]int
 		"negative_prompt": negativePrompt,
 		"style":           style,
 		"size":            size,
+		"quality":         quality,
 		"count":           len(result.Images),
 		"images":          savedPaths,
 		"revised_prompts": result.RevisedPrompts,
@@ -302,7 +314,7 @@ type ImageInfo struct {
 //   - size 只认 1024x1024 / 1536x1024 / 1024x1536（见 gptImageSize）
 //   - quality 是 low/medium/high，没有 hd
 //   - 没有 style / seed 参数，传了会被拒
-func (t *ImageGenerationTool) generateWithDALLE(ctx context.Context, prompt, negativePrompt, style, size string, count int, seed *int) (*ImageGenerationResult, error) {
+func (t *ImageGenerationTool) generateWithDALLE(ctx context.Context, prompt, negativePrompt, style, size, quality string, count int, seed *int) (*ImageGenerationResult, error) {
 	baseURL := t.config.BaseURL
 	if baseURL == "" {
 		baseURL = "https://api.openai.com/v1"
@@ -318,7 +330,10 @@ func (t *ImageGenerationTool) generateWithDALLE(ctx context.Context, prompt, neg
 
 	// 风格已经由 enhancePromptWithStyle 写进 prompt，这里只把"要写实/摄影"
 	// 翻译成高保真档位。GPT Image 没有 style 参数，旧代码传 style=vivid 会 400。
-	if style == "realistic" || style == "photo" {
+	// 调用方显式传 quality 时以显式值为准（quality=low 不该被风格强行改回 high）。
+	if quality != "" {
+		reqBody["quality"] = quality
+	} else if style == "realistic" || style == "photo" {
 		reqBody["quality"] = "high"
 	}
 
@@ -806,8 +821,8 @@ func (t *ImageGenerationTool) downloadAndSaveImages(ctx context.Context, images 
 			filePath = filepath.Join(outputDir, filename)
 		}
 
-		// 保存文件
-		if err := os.WriteFile(filePath, data, 0644); err != nil {
+		// 保存文件（原子写：避免进程中断留下半截图片）
+		if err := writeMediaFileAtomic(filePath, data, 0644); err != nil {
 			return nil, fmt.Errorf("failed to save image %d: %w", i, err)
 		}
 

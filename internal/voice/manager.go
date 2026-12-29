@@ -478,7 +478,8 @@ func (m *Manager) StreamASR(ctx context.Context, audio <-chan []byte) (<-chan st
 	return provider.StreamASR(ctx, audio)
 }
 
-// SaveAudio saves audio data to file
+// SaveAudio saves audio data to file atomically (temp file + rename), so a
+// crash mid-write never leaves a truncated audio file at the target path.
 func (m *Manager) SaveAudio(audio []byte, path string) error {
 	// Ensure directory exists
 	dir := filepath.Dir(path)
@@ -487,7 +488,30 @@ func (m *Manager) SaveAudio(audio []byte, path string) error {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
 	}
-	return os.WriteFile(path, audio, 0644)
+	tmp, err := os.CreateTemp(dir, ".audio_tmp_*")
+	if err != nil {
+		return fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(audio); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return fmt.Errorf("failed to write audio: %w", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return fmt.Errorf("failed to chmod audio: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("failed to close temp audio: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("failed to finalize audio: %w", err)
+	}
+	return nil
 }
 
 // LoadAudio loads audio data from file
