@@ -1,14 +1,15 @@
 <template>
   <!-- 纯推理正文渲染：只负责把一段文本（含 Markdown / 代码块）渲染成思考样式。
        由 ReasoningContent（独立折叠块）与 ProcessBlock（合并折叠区）共用。 -->
-  <div class="reasoning-body" v-html="rendered"></div>
+  <div ref="rootEl" class="reasoning-body" v-html="rendered"></div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Marked } from 'marked'
 import { stripZeroWidth } from '@/utils/text'
-import { cjkSafeUrlTokenizer } from '@/utils/markdown'
+import { cjkSafeUrlTokenizer, localImageRenderer } from '@/utils/markdown'
+import { hydrateLocalMediaImages } from '@/utils/mediaPreview'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
@@ -57,6 +58,7 @@ marked.use({
   renderer: {
     code: codeRenderer,
     html: escapeHtmlRaw,
+    image: localImageRenderer,
   },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
@@ -81,6 +83,11 @@ const rendered = computed(() => {
   if (!props.text) return ''
   return marked.parse(sanitize(props.text)) as string
 })
+
+// 本地路径图片由 localImageRenderer 输出占位 <img data-fs-path>，渲染后补签票据
+const rootEl = ref<HTMLElement | null>(null)
+watch(rendered, () => { hydrateLocalMediaImages(rootEl.value) }, { flush: 'post' })
+onMounted(() => { hydrateLocalMediaImages(rootEl.value) })
 </script>
 
 <style scoped>

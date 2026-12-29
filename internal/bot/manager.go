@@ -2273,12 +2273,15 @@ func forwardToolMarkers(content string, onToolEvent func(map[string]interface{})
 	if strings.Contains(t, ">>>TOOL_RESULT_START|") {
 		if matches := botToolResultRe.FindStringSubmatch(t); len(matches) > 4 {
 			if onToolEvent != nil {
+				// content 上限与主聊天快照对齐：媒体工具返回的 JSON 含产物
+				// 绝对路径（images / video_path / output_path），400 rune 会把
+				// 路径截断，Bot 页的工具卡片就解析不出内嵌预览。
 				onToolEvent(map[string]interface{}{
 					"type":     "tool_result",
 					"name":     matches[1],
 					"success":  matches[2] == "true",
 					"duration": matches[3],
-					"content":  truncateString(strings.TrimSpace(matches[4]), 400),
+					"content":  truncateString(strings.TrimSpace(matches[4]), 4000),
 				})
 			}
 			return true

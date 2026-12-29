@@ -2,14 +2,15 @@
   <!-- 通用 Markdown 正文渲染：用于展示 agent / 脚本产出这类"内容型"文本
        （定时任务执行输出、任务结果等）。与 ReasoningBody 的区别是这里渲染的是
        成品正文而不是模型思考草稿：字号按正文给，标题有层级，代码块带复制按钮。 -->
-  <div class="md-block" v-html="rendered" @click="handleClick"></div>
+  <div ref="rootEl" class="md-block" v-html="rendered" @click="handleClick"></div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Marked } from 'marked'
 import { stripZeroWidth } from '@/utils/text'
-import { cjkSafeUrlTokenizer } from '@/utils/markdown'
+import { cjkSafeUrlTokenizer, localImageRenderer } from '@/utils/markdown'
+import { hydrateLocalMediaImages } from '@/utils/mediaPreview'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
@@ -61,6 +62,7 @@ marked.use({
   renderer: {
     code: codeRenderer,
     html: escapeHtmlRaw,
+    image: localImageRenderer,
   },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
@@ -86,6 +88,11 @@ const rendered = computed(() => {
   if (!props.text) return ''
   return marked.parse(sanitize(props.text)) as string
 })
+
+// 本地路径图片由 localImageRenderer 输出占位 <img data-fs-path>，渲染后补签票据
+const rootEl = ref<HTMLElement | null>(null)
+watch(rendered, () => { hydrateLocalMediaImages(rootEl.value) }, { flush: 'post' })
+onMounted(() => { hydrateLocalMediaImages(rootEl.value) })
 
 // 代码块复制走事件委托：v-html 里的按钮没法绑 Vue 事件。
 async function handleClick(e: MouseEvent) {

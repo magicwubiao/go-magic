@@ -23,7 +23,6 @@ import (
 	"github.com/magicwubiao/go-magic/pkg/config"
 	"github.com/magicwubiao/go-magic/pkg/log"
 	"github.com/magicwubiao/go-magic/pkg/types"
-	"github.com/magicwubiao/go-magic/pkg/utils"
 )
 
 // ============================================================================
@@ -1386,15 +1385,19 @@ func (s *Server) runQueuedTurn(sessionID string, queue *sessionQueue, ctx contex
 						}
 					}
 					checkpoint(true, false, nil)
-					if len(toolContent) > 500 {
-						toolContent = utils.Truncate(toolContent, 500)
+					// 与快照同一上限：前端要从 content 里解析媒体产物路径
+					// （image_gen / video_generate / tts 返回 JSON），截到 500
+					// 会把路径截断，工具卡片就渲染不出缩略图/播放器。
+					broadcastContent := strings.TrimSpace(toolContent)
+					if utf8.RuneCountInString(broadcastContent) > 4000 {
+						broadcastContent = truncateRunes(broadcastContent, 4000)
 					}
 					ev, _ := json.Marshal(map[string]interface{}{
 						"type":     "tool_result",
 						"name":     toolName,
 						"success":  toolSuccess,
 						"duration": toolDuration,
-						"content":  strings.TrimSpace(toolContent),
+						"content":  broadcastContent,
 						"file_ops": extractFileOps(toolName, "{}", toolContent),
 					})
 					if queue.broadcast(turnEvent{data: "data: " + string(ev) + "\n\n"}) {

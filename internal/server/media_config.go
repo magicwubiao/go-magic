@@ -762,14 +762,21 @@ func voiceProviderConfigured(c *voice.VoiceConfig, name string) bool {
 // ---- 试运行（POST /api/media/test） ----
 //
 // 配置页只能"填"，能不能用要到对话里碰运气才知道——这是本页最大的体验缺口。
-// 试运行用**已保存**的配置真实调用一次图片生成 / 语音合成，产出一个小样文件，
-// 前端拿路径换 read 票据后内嵌预览/试听。视频刻意不支持：一次要几分钟还烧钱，
-// 不适合塞进设置页的交互里。
+// 试运行用**已保存**的配置真实调用一次图片生成 / 语音合成 / 视频生成，产出一个小样文件，
+// 前端拿路径换 read 票据后内嵌预览/试听/播放。
+//
+// 视频一次要 1~5 分钟且按次计费：不自动发起，只在用户点击"试运行"时触发，
+// 且超时单独放宽（见 mediaVideoTestTimeout）。
 //
 // 前端在点试运行前会先保存未保存的改动，所以"页面上看到的"就是"试的"。
 
 // mediaTestTimeout 覆盖图片生成工具自身的 120s 超时并留出落盘余量。
 const mediaTestTimeout = 3 * time.Minute
+
+// mediaVideoTestTimeout 覆盖视频生成轮询 + 下载落盘。
+// 视频轮询（pollUntilDone）本身没有独立超时、完全依赖 ctx 截止时间，
+// 这里要留出常见厂商 1~5 分钟出片 + 下载的余量；超时由 handler 明确回报。
+const mediaVideoTestTimeout = 10 * time.Minute
 
 func (s *Server) handleMediaTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -784,7 +791,12 @@ func (s *Server) handleMediaTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), mediaTestTimeout)
+	timeout := mediaTestTimeout
+	if req.Section == "video" {
+		// 视频生成以分钟计：单独放宽超时（见 mediaVideoTestTimeout）
+		timeout = mediaVideoTestTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	// 工作目录注入 magicHome：工具的路径沙箱（resolvePath）以它为边界，
 	// 小样文件落 <magicHome>/test_media/，既不污染会话工作区，也能被
@@ -794,10 +806,12 @@ func (s *Server) handleMediaTest(w http.ResponseWriter, r *http.Request) {
 	switch req.Section {
 	case "image":
 		s.runMediaImageTest(ctx, w)
+	case "video":
+		s.runMediaVideoTest(ctx, w)
 	case "voice":
 		s.runMediaVoiceTest(ctx, w)
 	default:
-		jsonError(w, http.StatusBadRequest, "section must be \"image\" or \"voice\"")
+		jsonError(w, http.StatusBadRequest, "section must be \"image\", \"video\" or \"voice\"")
 	}
 }
 
@@ -885,6 +899,54 @@ func (s *Server) runMediaVoiceTest(ctx context.Context, w http.ResponseWriter) {
 	})
 }
 
+// runMediaVideoTest 用当前 video_gen 配置真实生成一段测试短视频。
+// 这是计费请求且耗时以分钟计，只在用户点击"试运行"时触发。
+func (s *Server) runMediaVideoTest(ctx context.Context, w http.ResponseWriter) {
+	vidCfg := tool.VideoGenConfigFrom(s.cfgSnapshot())
+	t := tool.NewVideoGenerationTool(vidCfg)
+	outPath := filepath.Join(s.magicHomeOr(), "test_media",
+		fmt.Sprintf("video_test_%d.mp4", time.Now().Unix()))
+
+	res, err := t.Execute(ctx, map[string]interface{}{
+		"prompt":      "a colorful hot air balloon floating over green hills under a clear blue sky, smooth camera movement",
+		"output_path": outPath,
+	})
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			jsonError(w, http.StatusGatewayTimeout, "video generation timed out; the provider may still be processing, please try again later")
+			return
+		}
+		jsonError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	m, ok := res.(map[string]interface{})
+	if !ok {
+		jsonError(w, http.StatusInternalServerError, "unexpected tool result")
+		return
+	}
+	if st, _ := m["status"].(string); st == "not_configured" {
+		jsonResponse(w, map[string]interface{}{
+			"status":             "not_configured",
+			"message":            m["message"],
+			"configuration_help": m["configuration_help"],
+		})
+		return
+	}
+	fp, _ := m["video_path"].(string)
+	if fp == "" {
+		jsonError(w, http.StatusBadGateway, "provider returned no video file")
+		return
+	}
+	jsonResponse(w, map[string]interface{}{
+		"status":    "success",
+		"file_path": fp,
+		"mime":      mimeOfMediaPath(fp),
+		"provider":  m["provider"],
+		"duration":  m["duration"],
+		"format":    strings.TrimPrefix(strings.ToLower(filepath.Ext(fp)), "."),
+	})
+}
+
 // mimeOfMediaPath 按扩展名给出预览用的 MIME；未知扩展名交给浏览器嗅探
 // （票据应答本身带 nosniff，不会把内容当文档渲染）。
 func mimeOfMediaPath(p string) string {
@@ -895,12 +957,20 @@ func mimeOfMediaPath(p string) string {
 		return "image/jpeg"
 	case ".webp":
 		return "image/webp"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".wav":
 		return "audio/wav"
 	case ".ogg":
 		return "audio/ogg"
+	case ".m4a":
+		return "audio/mp4"
 	default:
 		return ""
 	}

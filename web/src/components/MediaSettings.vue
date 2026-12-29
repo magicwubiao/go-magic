@@ -246,6 +246,10 @@
                 <n-tag :type="config.video_gen.available ? 'success' : 'default'" size="small">
                   {{ config.video_gen.available ? t('media.available') : t('media.notConfigured') }}
                 </n-tag>
+                <n-button size="small" :loading="testState.video.loading" :title="t('media.video.testHint')" @click="runTest('video')">
+                  <template #icon><n-icon><FlaskOutline /></n-icon></template>
+                  {{ t('media.test') }}
+                </n-button>
               </n-space>
             </template>
 
@@ -356,6 +360,34 @@
                 </n-form-item>
               </n-gi>
             </n-grid>
+
+            <!-- 试运行结果：真实生成一段短视频的小样 -->
+            <div v-if="testState.video.error" class="test-result">
+              <n-alert type="error" :show-icon="true">{{ testState.video.error }}</n-alert>
+            </div>
+            <div v-else-if="testState.video.result" class="test-result">
+              <n-alert v-if="testState.video.result.status === 'not_configured'" type="warning" :show-icon="true">
+                {{ testState.video.result.message || t('media.testNotConfigured') }}
+              </n-alert>
+              <template v-else>
+                <video
+                  v-if="testState.video.previewUrl"
+                  :src="testState.video.previewUrl"
+                  controls
+                  preload="metadata"
+                  class="test-video"
+                ></video>
+                <div class="test-meta">
+                  <n-text depth="3" style="font-size: 12px;">
+                    {{ t('media.testSavedTo') }}: {{ testState.video.result.file_path }}
+                  </n-text>
+                  <n-button text size="tiny" @click="copyText(testState.video.result?.file_path || '')">
+                    <template #icon><n-icon><CopyOutline /></n-icon></template>
+                    {{ t('media.copyPath') }}
+                  </n-button>
+                </div>
+              </template>
+            </div>
           </n-card>
 
           <div class="section-actions">
@@ -736,15 +768,17 @@ function applyPickedDir(path: string) {
 // 试运行用的是**已保存**的配置，所以点按钮前先把未保存的改动落盘——
 // 否则"页面上看到的"和"试的"是两份配置，结果只会让人更困惑。
 const testState = reactive<
-  Record<'image' | 'voice', { loading: boolean; error: string; result: MediaTestResult | null; previewUrl: string }>
+  Record<'image' | 'video' | 'voice', { loading: boolean; error: string; result: MediaTestResult | null; previewUrl: string }>
 >({
   image: { loading: false, error: '', result: null, previewUrl: '' },
+  video: { loading: false, error: '', result: null, previewUrl: '' },
   voice: { loading: false, error: '', result: null, previewUrl: '' },
 })
 
-async function runTest(section: 'image' | 'voice') {
+async function runTest(section: 'image' | 'video' | 'voice') {
   try {
     if (section === 'image' && imageDirty.value) await saveImage()
+    else if (section === 'video' && videoDirty.value) await saveVideo()
     else if (section === 'voice' && voiceDirty.value) await saveVoice()
   } catch {
     // 保存失败时 saveXxx 已经弹过错误，别拿旧配置继续试
@@ -759,7 +793,7 @@ async function runTest(section: 'image' | 'voice') {
     const res = await testMediaConfig(section)
     st.result = res
     if (res.status === 'success' && res.file_path) {
-      // <img>/<audio> 发不出 Authorization 头，走 read 票据预览
+      // <img>/<video>/<audio> 发不出 Authorization 头，走 read 票据预览
       st.previewUrl = await getFSReadUrl(res.file_path)
     }
   } catch (err) {
@@ -1271,11 +1305,9 @@ async function clearSection(section: Section) {
   try {
     config.value = await resetMediaConfig(section)
     // 试运行小样对应的是刚被清掉的配置，留着会让人以为"清除了还在跑"。
-    if (section !== 'video') {
-      testState[section].result = null
-      testState[section].error = ''
-      testState[section].previewUrl = ''
-    }
+    testState[section].result = null
+    testState[section].error = ''
+    testState[section].previewUrl = ''
     syncForms()
     message.success(t('media.cleared'))
   } catch (err) {
@@ -1495,6 +1527,15 @@ onUnmounted(() => {
   max-width: 420px;
 }
 
+.test-video {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  max-height: 300px;
+  border-radius: 6px;
+  background: #000;
+}
+
 .test-meta {
   display: flex;
   align-items: center;
@@ -1531,6 +1572,9 @@ onUnmounted(() => {
   .test-image {
     max-width: 100%;
     max-height: 200px;
+  }
+  .test-video {
+    max-height: 220px;
   }
 }
 

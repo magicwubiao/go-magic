@@ -2625,6 +2625,7 @@ export default {
       ratio: '默认画幅',
       resolution: '默认分辨率',
       hint: '视频生成通常需要 1~5 分钟，轮询在工具内部完成。',
+      testHint: '用已保存的配置真实生成一段短视频，通常 1~5 分钟，按次计费',
     },
     voice: {
       title: '语音（TTS / ASR）',

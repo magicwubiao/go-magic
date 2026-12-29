@@ -39,6 +39,9 @@
         </svg>
       </span>
     </button>
+    <!-- 媒体产物预览：image_gen / image_edit / video_generate / tts 等工具的产出
+         直接在卡片里内嵌展示（缩略图 / 播放器），不用展开参数 JSON 或去文件树里找。 -->
+    <MediaPreviewList v-if="media.length" :media="media" class="tool-call-media" />
     <!-- 参数区：仅当有可展示参数时渲染；n-collapse-transition 保证展开/收起平滑不跳版。
          展开体本身高度有限（见 .tool-call-code max-height），超长内容内部滚动。 -->
     <n-collapse-transition v-if="argsPreview" :show="expanded">
@@ -59,6 +62,8 @@ import { useI18n } from 'vue-i18n'
 import type { ToolCallEvent } from '@/stores/chat'
 import { NCollapseTransition } from 'naive-ui'
 import { toolDisplayName, skillChipInfo } from '@/utils/toolCallView'
+import { extractToolMedia, type MediaArtifact } from '@/utils/mediaPreview'
+import MediaPreviewList from './MediaPreviewList.vue'
 
 const props = defineProps<{
   tool: ToolCallEvent
@@ -98,6 +103,14 @@ const toolLabel = computed(() => {
 
 // skill 工具调用 → 紧凑胶囊（图标+技能名+用途说明）；其余工具为 null，走常规卡片
 const skillChip = computed(() => skillChipInfo(props.tool))
+
+// ---- 媒体产物预览 ----
+// 只解析成功结果的 content：失败结果里的路径是报错信息（如找不到的输入图），
+// 不是产物。解析逻辑见 utils/mediaPreview。
+const media = computed<MediaArtifact[]>(() => {
+  if (!isSuccess.value) return []
+  return extractToolMedia(props.tool)
+})
 
 // ---- 解析 args ----
 function tryParseArgs(raw: string): Record<string, unknown> | null {
@@ -372,6 +385,11 @@ const summary = computed(() => {
   font-family: inherit;
   background: transparent;
   padding: 0;
+}
+
+/* ---- 媒体产物预览：样式在 MediaPreviewList.vue，这里只留外间距 ---- */
+.tool-call-media {
+  padding: 0 10px 8px;
 }
 
 /* ============ 暗色模式 ============ */

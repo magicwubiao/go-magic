@@ -2622,6 +2622,7 @@ export default {
       ratio: 'Default aspect ratio',
       resolution: 'Default resolution',
       hint: 'Video generation usually takes 1-5 minutes; polling happens inside the tool.',
+      testHint: 'Makes one real request with the saved settings to generate a short video — usually 1-5 minutes and billed per call',
     },
     voice: {
       title: 'Speech (TTS / ASR)',

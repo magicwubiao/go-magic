@@ -10,6 +10,7 @@
 // 内置实现（mailto: 邮箱链接等仍由原逻辑处理）。
 
 import type { Tokens } from 'marked'
+import { localPathFromMarkdownHref } from './mediaPreview'
 
 // URL 字符集：排除空白、ASCII 引号/反引号/尖括号，以及常见中文标点区间。
 // \u3000-\u303F  CJK 符号和标点（、。〈〉《》【】〖〗等）
@@ -52,4 +53,25 @@ export const cjkSafeUrlTokenizer = {
       tokens: [{ type: 'text', raw, text: raw }],
     }
   },
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
+ * marked 的图片渲染器（覆盖默认实现）：
+ * 本地绝对路径的图片（模型常写 `![...](C:/Users/.../a.png)`）直接当 src
+ * 浏览器加载不了（无权限、也没走票据），改成输出带 `data-fs-path` 的占位
+ * <img>，由组件挂载后调 hydrateLocalMediaImages 异步换 read 票据补 src。
+ * 其余地址返回 false，交回 marked 默认实现（保留 cleanUrl 等处理）。
+ *
+ * 注意：marked 传给渲染器的 text/title 已经做过 HTML 转义，可直接放进属性；
+ * 只有 href 是原始值，写进 data-fs-path 前必须做属性转义。
+ */
+export function localImageRenderer(href: string, title: string | null, text: string): string | false {
+  const localPath = localPathFromMarkdownHref(href)
+  if (!localPath) return false
+  const titleAttr = title ? ` title="${title}"` : ''
+  return `<img class="md-local-image" data-fs-path="${escapeAttr(localPath)}" alt="${text || ''}"${titleAttr}>`
 }

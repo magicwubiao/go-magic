@@ -1118,6 +1118,18 @@
       :type-name="previewAttachment?.name || ''"
       :url="previewAttachment?.url || ''"
     />
+    <!-- 工具卡片 / 正文里点击本地媒体图片时的预览：BotsView 没有并排预览面板，
+         把 previewStore 的打开请求落到公共弹窗上（ChatView 那边由并排面板承载）。 -->
+    <FilePreviewDialog
+      :show="previewStore.visible"
+      :name="previewStore.target?.name || ''"
+      :type-name="previewStore.target?.typeName || previewStore.target?.name || ''"
+      :size="previewStore.target?.size"
+      :url="previewStore.target?.url || ''"
+      :fs-path="previewStore.target?.fsPath || ''"
+      :session-id="previewStore.target?.sessionId || ''"
+      @update:show="(v: boolean) => { if (!v) previewStore.close() }"
+    />
   </div>
 </template>
 
@@ -1152,6 +1164,7 @@ import ReasoningContent from '@/components/ReasoningContent.vue'
 import ProcessBlock from '@/components/ProcessBlock.vue'
 import type { ToolCallEvent } from '@/stores/chat'
 import FilePreviewDialog from '@/components/FilePreviewDialog.vue'
+import { usePreviewStore } from '@/stores/preview'
 
 const { t } = useI18n()
 const message = useMessage()
@@ -1159,6 +1172,7 @@ const dialog = useDialog()
 const botsStore = useBotsStore()
 const modelsStore = useModelsStore()
 const roomsStore = useRoomsStore()
+const previewStore = usePreviewStore()
 
 const showEditModal = ref(false)
 const advancedExpanded = ref(false)

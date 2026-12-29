@@ -170,11 +170,11 @@ export async function resetMediaConfig(
 // ---- 试运行 ----
 export interface MediaTestResult {
   status: 'success' | 'not_configured' | string
-  /** 生成的样张/音频绝对路径；前端用它换 read 票据做内嵌预览 */
+  /** 生成的样张/视频/音频绝对路径；前端用它换 read 票据做内嵌预览 */
   file_path?: string
   mime?: string
   provider?: string
-  /** 仅语音：合成时长（秒） */
+  /** 仅视频/语音：生成时长（秒） */
   duration?: number
   format?: string
   message?: string
@@ -182,16 +182,16 @@ export interface MediaTestResult {
 }
 
 /**
- * testMediaConfig 用已保存的配置真实调一次图片生成 / 语音合成。
+ * testMediaConfig 用已保存的配置真实调一次图片生成 / 视频生成 / 语音合成。
  *
- * 视频刻意不支持：一次要几分钟还烧钱，不适合塞进设置页的交互里。
- * 后端最长 3 分钟返回，前端超时给足余量。
+ * 视频一次要 1~5 分钟且按次计费，必须由用户显式点击触发；后端最长等 10 分钟，
+ * 前端比后端多留 20 秒余量，避免后端返回超时前前端先报自己的超时错误。
  */
-export async function testMediaConfig(section: 'image' | 'voice'): Promise<MediaTestResult> {
+export async function testMediaConfig(section: 'image' | 'video' | 'voice'): Promise<MediaTestResult> {
   return request('/media/test', {
     method: 'POST',
     body: JSON.stringify({ section }),
-    timeoutMs: 200000,
+    timeoutMs: section === 'video' ? 620000 : 200000,
     // 试运行是**计费**请求：客户端层严禁自动重试（5xx 时默认会重试 3 次，
     // 意味着一次点击最多烧 4 次生成费）。失败就如实展示，由用户决定再试。
     retries: 0,

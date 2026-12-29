@@ -16,6 +16,10 @@
       </span>
     </button>
 
+    <!-- 折叠态也把本轮生成的图片/视频/音频小样露出来：生成结果不该藏在
+         "执行过程" 折叠区里；展开后由各工具卡片各自展示，这里不再重复。 -->
+    <MediaPreviewList v-if="!expanded && mediaItems.length" :media="mediaItems" class="process-media" />
+
     <n-collapse-transition :show="expanded">
       <div class="process-body">
         <template v-for="item in items" :key="item.key">
@@ -40,7 +44,9 @@ import { useI18n } from 'vue-i18n'
 import { NCollapseTransition } from 'naive-ui'
 import ToolCallCard from './ToolCallCard.vue'
 import ThoughtBlock from './ThoughtBlock.vue'
+import MediaPreviewList from './MediaPreviewList.vue'
 import type { ToolCallEvent } from '@/stores/chat'
+import { extractToolMedia, type MediaArtifact } from '@/utils/mediaPreview'
 
 interface ProcessSegment {
   kind: 'text' | 'tool'
@@ -181,7 +187,28 @@ const items = computed<Array<{ key: string; kind: 'text' | 'tool'; text?: string
   return out
 })
 
-const hasProcess = computed(() => items.value.some((it) => (it.kind === 'text' ? !!it.text?.trim() : !!it.tool)))
+// 本轮工具产生的媒体产物（图片/视频/音频）：折叠态在过程区外露一条预览。
+// 基于 props.tools 而不是 items —— Bot 场景没有 segments，items 里不含工具卡片。
+// 只取成功完成的工具：失败结果里的路径是报错信息（如找不到的输入图），不是产物。
+const mediaItems = computed<MediaArtifact[]>(() => {
+  const out: MediaArtifact[] = []
+  const seen = new Set<string>()
+  for (const tc of props.tools) {
+    if (!tc || tc.status === 'running' || tc.status === 'error' || tc.success === false) continue
+    for (const m of extractToolMedia(tc)) {
+      if (seen.has(m.path)) continue
+      seen.add(m.path)
+      out.push(m)
+    }
+  }
+  return out
+})
+
+// 即使没有可折叠的过程文本/工具卡片（如 Bot 仅产出媒体），只要有媒体产物也要渲染，
+// 否则折叠态预览会跟着整块过程区一起消失。
+const hasProcess = computed(
+  () => mediaItems.value.length > 0 || items.value.some((it) => (it.kind === 'text' ? !!it.text?.trim() : !!it.tool)),
+)
 const toolCount = computed(() => items.value.filter((it) => it.kind === 'tool').length)
 const hasError = computed(() => props.tools.some((tc) => tc.status === 'error' || tc.success === false))
 
@@ -281,6 +308,11 @@ const durationText = computed(() => {
   flex-direction: column;
   gap: 6px;
   padding: 10px 0 6px 0;
+}
+
+/* 折叠态媒体预览：与过程标题的图标对齐留白 */
+.process-media {
+  padding: 8px 0 0 16px;
 }
 
 @media (prefers-color-scheme: dark) {

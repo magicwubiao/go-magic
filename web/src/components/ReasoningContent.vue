@@ -27,8 +27,10 @@
     <!-- 最终回答：直接展示（执行过程由 ProcessBlock 独立承载）。 -->
     <div
       v-if="finalPart"
+      ref="finalEl"
       class="final-content"
       v-html="renderedFinal"
+      @click="onFinalClick"
     ></div>
 
     <!-- 无正文提示：思考存在、正文为空且不允许提升时，明确告诉用户本回合没
@@ -38,14 +40,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronUpOutline, ChevronDownOutline } from '@vicons/ionicons5'
 import { NCollapseTransition, NIcon } from 'naive-ui'
 import { Marked } from 'marked'
 import ReasoningBody from './ReasoningBody.vue'
 import { stripZeroWidth } from '@/utils/text'
-import { cjkSafeUrlTokenizer } from '@/utils/markdown'
+import { cjkSafeUrlTokenizer, localImageRenderer } from '@/utils/markdown'
+import { baseNameOfPath, hydrateLocalMediaImages } from '@/utils/mediaPreview'
+import { usePreviewStore } from '@/stores/preview'
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
@@ -221,7 +225,8 @@ const codeRenderer = (code: string, lang?: string): string => {
 
 const marked = new Marked()
 marked.use({
-  renderer: { code: codeRenderer },
+  // image：本地绝对路径图片改为占位 <img data-fs-path>，挂载后换票据补 src
+  renderer: { code: codeRenderer, image: localImageRenderer },
   tokenizer: cjkSafeUrlTokenizer,
   breaks: true,
   gfm: true,
@@ -232,6 +237,34 @@ const renderedFinal = computed(() => {
   if (!content) return ''
   return marked.parse(stripZeroWidth(content)) as string
 })
+
+// ---- 本地图片换签 & 点击预览 ----
+// v-html 出来的节点绑不了 Vue 事件：换签走 DOM 查询，点击走事件委托。
+const finalEl = ref<HTMLElement | null>(null)
+const previewStore = usePreviewStore()
+
+watch(
+  renderedFinal,
+  () => {
+    hydrateLocalMediaImages(finalEl.value)
+  },
+  { flush: 'post' },
+)
+
+onMounted(() => {
+  hydrateLocalMediaImages(finalEl.value)
+})
+
+function onFinalClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const img = target?.closest?.('img.md-local-image') as HTMLImageElement | null
+  if (!img) return
+  const fsPath = img.dataset.fsPath || ''
+  if (!fsPath) return
+  e.preventDefault()
+  const name = baseNameOfPath(fsPath)
+  previewStore.open({ fsPath, name, typeName: name })
+}
 </script>
 
 <style scoped>
@@ -402,6 +435,13 @@ const renderedFinal = computed(() => {
   max-width: 100%;
   border-radius: 6px;
   margin: 8px 0;
+}
+/* 本地路径图片走票据异步加载；加载失败时保留 alt 占位 */
+.final-content :deep(img.md-local-image) {
+  cursor: zoom-in;
+}
+.final-content :deep(img.md-local-image--failed) {
+  opacity: 0.55;
 }
 
 .final-content :deep(.code-block) {

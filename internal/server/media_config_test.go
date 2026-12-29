@@ -445,3 +445,48 @@ func TestVoiceSnapshotOmitsLocalWhisper(t *testing.T) {
 		t.Errorf("model = %v, want empty so the new provider shows its own placeholder", got)
 	}
 }
+
+// TestMediaTestVideoSection 锁住视频试运行入口：
+//   - section="video" 走视频分支（未配置时返回 not_configured，而不是 400 或去发真请求）；
+//   - 未知 section 明确报错，错误信息列出可选值（前端靠它排查拼写）。
+func TestMediaTestVideoSection(t *testing.T) {
+	s := newMediaTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/media/test", strings.NewReader(`{"section":"video"}`))
+	rr := httptest.NewRecorder()
+	s.handleMediaTest(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 for video section, got %d: %s", rr.Code, rr.Body.String())
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("invalid json: %v", err)
+	}
+	if decoded["status"] != "not_configured" {
+		t.Fatalf("expected status=not_configured with empty config, got %v", decoded["status"])
+	}
+
+	bad := httptest.NewRequest(http.MethodPost, "/api/media/test", strings.NewReader(`{"section":"audio"}`))
+	badRR := httptest.NewRecorder()
+	s.handleMediaTest(badRR, bad)
+	if badRR.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown section, got %d", badRR.Code)
+	}
+	if !strings.Contains(badRR.Body.String(), "video") {
+		t.Fatalf("error message should list video as a valid section, got %s", badRR.Body.String())
+	}
+}
+
+func TestMimeOfMediaPathVideo(t *testing.T) {
+	cases := map[string]string{
+		"a.mp4":  "video/mp4",
+		"a.WebM": "video/webm",
+		"a.mov":  "video/quicktime",
+		"a.m4a":  "audio/mp4",
+	}
+	for path, want := range cases {
+		if got := mimeOfMediaPath(path); got != want {
+			t.Errorf("mimeOfMediaPath(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
