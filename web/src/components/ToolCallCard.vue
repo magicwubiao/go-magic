@@ -207,10 +207,8 @@ const summary = computed(() => {
   border-color: #e6c47a;
   background: #fffbef;
 }
-.tool-call-card.status-error {
-  border-color: #e8b8b8;
-  background: #fef6f6;
-}
+/* 失败态保持与普通卡片同底色/边框，只留图标与状态文字的颜色差异：
+   整行泛红太抢眼，且多数失败会被后续重试覆盖。 */
 
 .tool-call-header {
   display: flex;
@@ -240,7 +238,7 @@ const summary = computed(() => {
   color: #6b7280;
 }
 .tool-call-card.status-running .tool-call-icon { color: #d4a52e; }
-.tool-call-card.status-error .tool-call-icon { color: #c14a4a; }
+.tool-call-card.status-error .tool-call-icon { color: #b06a6a; }
 .tool-call-card.status-success .tool-call-icon { color: #4a8a5a; }
 
 .tool-call-spinner {
@@ -259,9 +257,6 @@ const summary = computed(() => {
   flex-shrink: 0;
   font-weight: 500;
   color: #374151;
-}
-.tool-call-card.status-error .tool-call-name {
-  color: #8a3a3a;
 }
 
 /* ---- 技能胶囊：图标+技能名包成圆角胶囊，右侧跟用途说明 ---- */
@@ -295,9 +290,6 @@ const summary = computed(() => {
   font-size: 12.5px;
   color: #9aa0a8;
 }
-.tool-call-card.status-error .tool-call-lead.skill-chip {
-  background: #f3e0e0;
-}
 .tool-call-card.status-running .tool-call-lead.skill-chip {
   background: #f0e7cd;
 }
@@ -320,7 +312,7 @@ const summary = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .tool-call-status-text.success { color: #4a8a5a; }
-.tool-call-status-text.error { color: #c14a4a; }
+.tool-call-status-text.error { color: #b06a6a; }
 .tool-call-status-text.running { color: #b48a26; }
 
 .tool-call-duration {
@@ -403,31 +395,25 @@ const summary = computed(() => {
     background: #2b261a;
     border-color: #5a4a20;
   }
-  .tool-call-card.status-error {
-    background: #2c1f1f;
-    border-color: #5a3030;
-  }
 
   .tool-call-header { color: #c8cbd1; }
   .tool-call-header:hover { background: rgba(255, 255, 255, 0.03); }
 
   .tool-call-icon { color: #8a8d96; }
   .tool-call-card.status-running .tool-call-icon { color: #e6c47a; }
-  .tool-call-card.status-error .tool-call-icon { color: #e89292; }
+  .tool-call-card.status-error .tool-call-icon { color: #c98f8f; }
   .tool-call-card.status-success .tool-call-icon { color: #63c98e; }
 
   .tool-call-name { color: #d6d9df; }
-  .tool-call-card.status-error .tool-call-name { color: #f0a4a4; }
 
   .tool-call-lead.skill-chip { background: #2c2d31; }
-  .tool-call-card.status-error .tool-call-lead.skill-chip { background: #3d2a2a; }
   .tool-call-card.status-running .tool-call-lead.skill-chip { background: #383019; }
   .skill-chip-purpose { color: #6b6e76; }
 
   .tool-call-summary { color: #6b6e76; }
 
   .tool-call-status-text.success { color: #63c98e; }
-  .tool-call-status-text.error { color: #e89292; }
+  .tool-call-status-text.error { color: #c98f8f; }
   .tool-call-status-text.running { color: #e6c47a; }
 
   .tool-call-duration { color: #6b6e76; }

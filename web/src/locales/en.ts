@@ -197,6 +197,7 @@ export default {
     processDone: 'Process',
     processDoneFailed: 'Process (failed)',
     processSteps: '{n} tool call(s)',
+    processFailedSteps: '{n} failed',
     thoughtFor: 'Thought for',
     thinkingProcess: 'Thinking Process',
     stepThinking: 'Thinking',

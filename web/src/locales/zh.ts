@@ -199,6 +199,7 @@ export default {
     processDone: '执行过程',
     processDoneFailed: '执行过程（有失败）',
     processSteps: '{n} 次工具调用',
+    processFailedSteps: '{n} 项失败',
     thoughtFor: '已思考',
     thinkingProcess: '思考过程',
     stepThinking: '思考',

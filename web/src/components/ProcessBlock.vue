@@ -5,9 +5,10 @@
        最终回答由父组件单独渲染在折叠区之外，不受这里影响。 -->
   <div v-if="hasProcess" class="process-block">
     <button class="process-toggle" type="button" :aria-expanded="expanded" @click="toggle">
-      <span class="process-indicator" :class="{ pulsing: streaming, failed: hasError }"></span>
+      <span class="process-indicator" :class="{ pulsing: streaming }"></span>
       <span class="process-title">{{ statusText }}</span>
       <span v-if="toolCount > 0" class="process-meta">{{ t('chat.processSteps', { n: toolCount }) }}</span>
+      <span v-if="failedCount > 0" class="process-failed">{{ t('chat.processFailedSteps', { n: failedCount }) }}</span>
       <span v-if="durationText" class="process-duration">{{ durationText }}</span>
       <span class="process-chevron" :class="{ open: expanded }">
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -227,11 +228,12 @@ const hasProcess = computed(
     items.value.some((it) => (it.kind === 'text' ? !!it.text?.trim() : !!it.tool)),
 )
 const toolCount = computed(() => items.value.filter((it) => it.kind === 'tool').length)
-const hasError = computed(() => props.tools.some((tc) => tc.status === 'error' || tc.success === false))
+// 失败只做低干扰提示（标题行右侧一个淡色计数），不把整条执行过程染红：
+// 多数失败是重试/探测过程中的正常噪声，标题变红会让整轮对话看起来像出了事故。
+const failedCount = computed(() => props.tools.filter((tc) => tc.status === 'error' || tc.success === false).length)
 
 const statusText = computed(() => {
   if (props.streaming) return t('chat.processRunning')
-  if (hasError.value) return t('chat.processDoneFailed')
   return t('chat.processDone')
 })
 
@@ -286,9 +288,6 @@ const durationText = computed(() => {
   background: #3b82f6;
   animation: process-pulse 1.4s ease-out infinite;
 }
-.process-indicator.failed {
-  background: #c14a4a;
-}
 @keyframes process-pulse {
   0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
   100% { box-shadow: 0 0 0 6px rgba(59, 130, 246, 0); }
@@ -299,12 +298,17 @@ const durationText = computed(() => {
 }
 
 .process-meta,
+.process-failed,
 .process-duration {
   font-size: 11.5px;
   color: #9ca3af;
   font-family: 'SF Mono', 'Consolas', monospace;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.process-failed {
+  color: #b07a7a;
 }
 
 .process-chevron {
@@ -352,16 +356,17 @@ const durationText = computed(() => {
   .process-indicator.pulsing {
     background: #60a5fa;
   }
-  .process-indicator.failed {
-    background: #e89292;
-  }
   @keyframes process-pulse {
     0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.4); }
     100% { box-shadow: 0 0 0 6px rgba(96, 165, 250, 0); }
   }
   .process-meta,
+  .process-failed,
   .process-duration {
     color: #6b7280;
+  }
+  .process-failed {
+    color: #b08a8a;
   }
   .process-chevron {
     color: #6b7280;
