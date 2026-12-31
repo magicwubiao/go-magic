@@ -521,6 +521,15 @@ func addArchivedColumnIfNotExists(db *sql.DB) error {
 	return nil
 }
 
+// SaveSession 全量保存会话（新建，或把整份历史写回）。
+//
+// 旧实现用 INSERT OR REPLACE：整行被替换意味着**不在本方法职责内的列**
+// （token 计数、以及并发写者刚刚改过的其他列）会被内存里的旧值盖回去。
+// 这不是理论风险：token 另有增量累加路径（saveSessionDataInternal），同一行
+// 两个写者互相覆盖过；platform 列也出过被踩的事故（见该函数注释）。
+//
+// 现在改为 UPSERT：仅首次插入时写入 token 列；已存在的行只更新本方法负责的
+// 会话内容列，token 列保持库内累加值不动。
 func (s *Store) SaveSession(ctx context.Context, session *Session) error {
 	messages, err := json.Marshal(session.Messages)
 	if err != nil {
@@ -533,8 +542,25 @@ func (s *Store) SaveSession(ctx context.Context, session *Session) error {
 	meta := DeriveSessionMeta(session.Messages)
 
 	query := `
-	INSERT OR REPLACE INTO sessions (id, name, profile, platform, model, workdir, workdir_user_set, workdir_chosen, plan_mode, archived, messages, title, preview, msg_count, tool_call_count, meta_version, input_tokens, output_tokens, cache_read_tokens, updated_at)
+	INSERT INTO sessions (id, name, profile, platform, model, workdir, workdir_user_set, workdir_chosen, plan_mode, archived, messages, title, preview, msg_count, tool_call_count, meta_version, input_tokens, output_tokens, cache_read_tokens, updated_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		profile = excluded.profile,
+		platform = excluded.platform,
+		model = excluded.model,
+		workdir = excluded.workdir,
+		workdir_user_set = excluded.workdir_user_set,
+		workdir_chosen = excluded.workdir_chosen,
+		plan_mode = excluded.plan_mode,
+		archived = excluded.archived,
+		messages = excluded.messages,
+		title = excluded.title,
+		preview = excluded.preview,
+		msg_count = excluded.msg_count,
+		tool_call_count = excluded.tool_call_count,
+		meta_version = excluded.meta_version,
+		updated_at = CURRENT_TIMESTAMP
 	`
 	_, err = s.db.ExecContext(ctx, query,
 		session.ID, session.Name, session.Profile, session.Platform, session.Model, session.WorkDir, session.WorkDirUserSet, session.WorkDirChosen, session.PlanMode, session.Archived,
