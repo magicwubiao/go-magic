@@ -131,17 +131,10 @@ func runAgentSpawn(cmd *cobra.Command, args []string) {
 	defer bridgeConfiguredMCPTools(registry, cfg)()
 
 	// Create adapter for tool registry
-	registryAdapter := newToolRegistryAdapter(registry)
+	registryAdapter := registry.SubagentAdapter()
 
 	// Create agent factory for subagents
-	agentFactory := func(p provider.Provider, reg subagent.ToolRegistry, toolsSchema []map[string]interface{}, systemPrompt string) subagent.AgentRunner {
-		return &simpleAgentRunner{
-			provider:     p,
-			registry:     reg,
-			toolsSchema:  toolsSchema,
-			systemPrompt: systemPrompt,
-		}
-	}
+	agentFactory := subagent.DefaultAgentFactory
 
 	mgr := subagent.NewManager(subCfg, prov, registryAdapter, agentFactory)
 	mgr.Start()
@@ -240,17 +233,10 @@ func runAgentStats(cmd *cobra.Command, args []string) {
 	}
 
 	// Create adapter for tool registry
-	registryAdapter := newToolRegistryAdapter(registry)
+	registryAdapter := registry.SubagentAdapter()
 
 	// Create agent factory for subagents
-	agentFactory := func(p provider.Provider, reg subagent.ToolRegistry, toolsSchema []map[string]interface{}, systemPrompt string) subagent.AgentRunner {
-		return &simpleAgentRunner{
-			provider:     p,
-			registry:     reg,
-			toolsSchema:  toolsSchema,
-			systemPrompt: systemPrompt,
-		}
-	}
+	agentFactory := subagent.DefaultAgentFactory
 
 	mgr := subagent.NewManager(subCfg, prov, registryAdapter, agentFactory)
 

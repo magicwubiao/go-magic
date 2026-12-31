@@ -1,4 +1,4 @@
-package main
+package subagent
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/magicwubiao/go-magic/internal/provider"
-	"github.com/magicwubiao/go-magic/internal/subagent"
 	"github.com/magicwubiao/go-magic/pkg/types"
 )
 
@@ -31,20 +30,24 @@ const (
 	salvageToolResultRunes = 1200
 )
 
-// simpleAgentRunner 是 subagent.AgentRunner 的实现：带完整工具循环的子代理。
+// Runner 是 AgentRunner 的标准实现：带完整工具循环的子代理。
 //
 // 早期实现只调一次 provider.Chat 就返回，既没把 toolsSchema 传给模型，也没有
 // 工具执行循环——子代理因此拿不到任何工具，所谓"自主完成子任务"实际退化成
 // 一次纯文本问答（工具调用请求会被静默丢弃，输出看起来像"我打算这么做"）。
-type simpleAgentRunner struct {
+//
+// 此前 server 与 cmd 各有一份几乎同构的实现，且已经漂移（cmd 版多了中断抢救
+// salvageAbortedRun 与 toolNames 记录，server 版没有）。现收拢到本包，调用方
+// 直接用 DefaultAgentFactory，不再自己实现 AgentRunner。
+type Runner struct {
 	provider     provider.Provider
-	registry     subagent.ToolRegistry
+	registry     ToolRegistry
 	toolsSchema  []map[string]interface{}
 	systemPrompt string
 }
 
 // RunConversation 执行子代理的工具循环，直到模型给出最终答复或触达回合上限。
-func (r *simpleAgentRunner) RunConversation(ctx context.Context, input string) (string, error) {
+func (r *Runner) RunConversation(ctx context.Context, input string) (string, error) {
 	messages := []provider.Message{
 		{Role: "system", Content: r.systemPrompt},
 		{Role: "user", Content: input},
@@ -222,7 +225,7 @@ func clipRunes(s string, max int) string {
 // executeTool 执行一次工具调用并把结果序列化为字符串。
 // 工具自身的错误不向上抛：错误信息对模型同样是有价值的信息，让它有机会
 // 换一种做法重试，而不是让整个子代理因一次工具报错而失败。
-func (r *simpleAgentRunner) executeTool(ctx context.Context, tc types.ToolCall) string {
+func (r *Runner) executeTool(ctx context.Context, tc types.ToolCall) string {
 	name := tc.GetToolName()
 	if name == "" {
 		return "Error: tool call has no name"
@@ -233,7 +236,7 @@ func (r *simpleAgentRunner) executeTool(ctx context.Context, tc types.ToolCall) 
 		return fmt.Sprintf("Error: tool %q not available", name)
 	}
 
-	// subagent.Tool 接口不含 Execute，但 cmd 侧注入的适配器（toolAdapter）
+	// Tool 接口不含 Execute，但调用方注入的适配器（toolAdapter）
 	// 底层持有真正可执行的工具，这里按方法集取回执行能力。
 	executable, ok := t.(interface {
 		Execute(ctx context.Context, params map[string]interface{}) (interface{}, error)
@@ -282,4 +285,20 @@ func formatToolResult(result interface{}) string {
 		return fmt.Sprintf("%v", result)
 	}
 	return string(data)
+}
+
+// NewRunner 构造标准子代理运行器。
+func NewRunner(prov provider.Provider, registry ToolRegistry, toolsSchema []map[string]interface{}, systemPrompt string) *Runner {
+	return &Runner{
+		provider:     prov,
+		registry:     registry,
+		toolsSchema:  toolsSchema,
+		systemPrompt: systemPrompt,
+	}
+}
+
+// DefaultAgentFactory 是注入 subagent.Manager 的默认 AgentFactory。
+// 每个子任务会用它产出一个独立的带工具循环的运行器。
+func DefaultAgentFactory(prov provider.Provider, registry ToolRegistry, toolsSchema []map[string]interface{}, systemPrompt string) AgentRunner {
+	return NewRunner(prov, registry, toolsSchema, systemPrompt)
 }

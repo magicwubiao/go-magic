@@ -1,4 +1,4 @@
-package main
+package subagent
 
 import (
 	"context"
@@ -8,8 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/magicwubiao/go-magic/internal/provider"
-	"github.com/magicwubiao/go-magic/internal/subagent"
-	"github.com/magicwubiao/go-magic/internal/tool"
 	"github.com/magicwubiao/go-magic/pkg/types"
 )
 
@@ -73,38 +71,56 @@ func (t *failingTool) Execute(context.Context, map[string]interface{}) (interfac
 	return nil, errors.New("tool exploded")
 }
 
-// testAdapter 把 *tool.Registry 包成 subagent 侧可直接取用的适配器。
-// 与 cmd/magic 的 toolRegistryAdapter 语义一致（含 Execute 方法集）。
-type testAdapter struct {
-	registry *tool.Registry
+// testRegistry 是 ToolRegistry 的内存实现：测试只关心"注册了哪些工具、
+// 按名字取得到"，不依赖真实的工具注册表（跨包引用会与本包形成测试环）。
+type testRegistry struct {
+	tools map[string]Tool
+	order []string
 }
 
-func (a *testAdapter) List() []string { return a.registry.List() }
+func newTestRegistry() *testRegistry {
+	return &testRegistry{tools: make(map[string]Tool)}
+}
 
-func (a *testAdapter) Get(name string) (subagent.Tool, error) {
-	t, err := a.registry.Get(name)
-	if err != nil {
-		return nil, err
+func (r *testRegistry) register(t Tool) {
+	if _, ok := r.tools[t.Name()]; !ok {
+		r.order = append(r.order, t.Name())
 	}
-	return &testToolAdapter{tool: t}, nil
+	r.tools[t.Name()] = t
 }
 
-type testToolAdapter struct{ tool tool.Tool }
-
-func (a *testToolAdapter) Name() string                   { return a.tool.Name() }
-func (a *testToolAdapter) Description() string            { return a.tool.Description() }
-func (a *testToolAdapter) Schema() map[string]interface{} { return a.tool.Schema() }
-func (a *testToolAdapter) Execute(ctx context.Context, params map[string]interface{}) (interface{}, error) {
-	return a.tool.Execute(ctx, params)
+func (r *testRegistry) List() []string {
+	out := make([]string, len(r.order))
+	copy(out, r.order)
+	return out
 }
 
-func newTestRunner(prov provider.Provider, reg subagent.ToolRegistry, schemas []map[string]interface{}) *simpleAgentRunner {
-	return &simpleAgentRunner{
-		provider:     prov,
-		registry:     reg,
-		toolsSchema:  schemas,
-		systemPrompt: "you are a test subagent",
+func (r *testRegistry) Get(name string) (Tool, error) {
+	t, ok := r.tools[name]
+	if !ok {
+		return nil, errors.New("tool not found: " + name)
 	}
+	return t, nil
+}
+
+func (r *testRegistry) listWithSchemas() []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(r.order))
+	for _, name := range r.order {
+		t := r.tools[name]
+		out = append(out, map[string]interface{}{
+			"type": "function",
+			"function": map[string]interface{}{
+				"name":        t.Name(),
+				"description": t.Description(),
+				"parameters":  t.Schema(),
+			},
+		})
+	}
+	return out
+}
+
+func newTestRunner(prov provider.Provider, reg ToolRegistry, schemas []map[string]interface{}) *Runner {
+	return NewRunner(prov, reg, schemas, "you are a test subagent")
 }
 
 // TestRunConversationExecutesToolLoop 是本文件的核心回归。
@@ -114,11 +130,11 @@ func newTestRunner(prov provider.Provider, reg subagent.ToolRegistry, schemas []
 // 一次纯文本问答——工具调用请求被静默丢弃，且不会有任何报错。这个测试锁死
 // 修复后的行为：工具必须被真正执行，结果必须回喂，循环必须能收敛到最终答复。
 func TestRunConversationExecutesToolLoop(t *testing.T) {
-	registry := tool.NewRegistry()
+	registry := newTestRegistry()
 	echo := &echoTool{}
-	registry.Register(echo)
+	registry.register(echo)
 
-	schemas := registry.ListWithSchemas()
+	schemas := registry.listWithSchemas()
 	if len(schemas) == 0 {
 		t.Fatal("expected echo tool schema to be available")
 	}
@@ -137,7 +153,7 @@ func TestRunConversationExecutesToolLoop(t *testing.T) {
 		},
 	}
 
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, schemas)
+	runner := newTestRunner(prov, registry, schemas)
 
 	out, err := runner.RunConversation(context.Background(), "do the thing")
 	if err != nil {
@@ -174,13 +190,13 @@ func TestRunConversationExecutesToolLoop(t *testing.T) {
 
 // TestRunConversationNoToolCallReturnsImmediately 验证模型直接答复时不多绕一轮。
 func TestRunConversationNoToolCallReturnsImmediately(t *testing.T) {
-	registry := tool.NewRegistry()
-	registry.Register(&echoTool{})
+	registry := newTestRegistry()
+	registry.register(&echoTool{})
 
 	prov := &stubToolCallProvider{
 		calls: []*provider.ChatResponse{{Content: "direct answer"}},
 	}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	out, err := runner.RunConversation(context.Background(), "hi")
 	if err != nil {
@@ -197,8 +213,8 @@ func TestRunConversationNoToolCallReturnsImmediately(t *testing.T) {
 // TestRunConversationToolErrorDoesNotAbortSubagent 验证单个工具报错不会让整个
 // 子代理失败——错误信息对模型同样有价值，应回喂给它换一种做法重试。
 func TestRunConversationToolErrorDoesNotAbortSubagent(t *testing.T) {
-	registry := tool.NewRegistry()
-	registry.Register(&failingTool{})
+	registry := newTestRegistry()
+	registry.register(&failingTool{})
 
 	prov := &stubToolCallProvider{
 		calls: []*provider.ChatResponse{
@@ -206,7 +222,7 @@ func TestRunConversationToolErrorDoesNotAbortSubagent(t *testing.T) {
 			{Content: "recovered"},
 		},
 	}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	out, err := runner.RunConversation(context.Background(), "try the failing tool")
 	if err != nil {
@@ -220,8 +236,8 @@ func TestRunConversationToolErrorDoesNotAbortSubagent(t *testing.T) {
 // TestRunConversationUnknownToolReportsBack 验证调用不存在的工具时回喂错误，
 // 而不是 panic 或静默忽略。
 func TestRunConversationUnknownToolReportsBack(t *testing.T) {
-	registry := tool.NewRegistry()
-	registry.Register(&echoTool{})
+	registry := newTestRegistry()
+	registry.register(&echoTool{})
 
 	prov := &stubToolCallProvider{
 		calls: []*provider.ChatResponse{
@@ -229,7 +245,7 @@ func TestRunConversationUnknownToolReportsBack(t *testing.T) {
 			{Content: "switched approach"},
 		},
 	}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	out, err := runner.RunConversation(context.Background(), "call a missing tool")
 	if err != nil {
@@ -243,9 +259,9 @@ func TestRunConversationUnknownToolReportsBack(t *testing.T) {
 // TestRunConversationExhaustedTurnsKeepsPartialOutput 验证触达回合上限时
 // 保留最后可见内容，避免调用方只拿到一句错误、丢失子代理已产出的进度。
 func TestRunConversationExhaustedTurnsKeepsPartialOutput(t *testing.T) {
-	registry := tool.NewRegistry()
+	registry := newTestRegistry()
 	echo := &echoTool{}
-	registry.Register(echo)
+	registry.register(echo)
 
 	// 每次都请求工具，永远不收敛 —— 必然撞上 subAgentMaxTurns。
 	calls := make([]*provider.ChatResponse, subAgentMaxTurns+2)
@@ -258,7 +274,7 @@ func TestRunConversationExhaustedTurnsKeepsPartialOutput(t *testing.T) {
 		}
 	}
 	prov := &stubToolCallProvider{calls: calls}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	out, err := runner.RunConversation(context.Background(), "never finishes")
 	if err == nil {
@@ -277,8 +293,8 @@ func TestRunConversationExhaustedTurnsKeepsPartialOutput(t *testing.T) {
 
 // TestRunConversationContextCancel 验证 ctx 取消能及时中断循环。
 func TestRunConversationContextCancel(t *testing.T) {
-	registry := tool.NewRegistry()
-	registry.Register(&echoTool{})
+	registry := newTestRegistry()
+	registry.register(&echoTool{})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 进入循环前即已取消
@@ -290,7 +306,7 @@ func TestRunConversationContextCancel(t *testing.T) {
 		}
 	}
 	prov := &stubToolCallProvider{calls: calls}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	_, err := runner.RunConversation(ctx, "cancelled")
 	if err == nil {
@@ -304,11 +320,11 @@ func TestRunConversationContextCancel(t *testing.T) {
 // TestRunConversationNonToolProviderFallsBack 验证不支持工具调用的 provider
 // 退化为单次对话，而不是报错或产生"我调用了工具"的错觉。
 func TestRunConversationNonToolProviderFallsBack(t *testing.T) {
-	registry := tool.NewRegistry()
-	registry.Register(&echoTool{})
+	registry := newTestRegistry()
+	registry.register(&echoTool{})
 
 	prov := &plainProvider{content: "plain reply"}
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 
 	out, err := runner.RunConversation(context.Background(), "hi")
 	if err != nil {
@@ -358,9 +374,9 @@ func (p *abortingProvider) ChatWithTools(_ context.Context, _ []provider.Message
 // status 就会重派一遍——白烧 token，还可能覆盖掉已经正确的实现。这个测试锁死：
 // 中断返回的 output 必须带上"做过了什么"的证据。
 func TestRunConversationStreamAbortKeepsWorkEvidence(t *testing.T) {
-	registry := tool.NewRegistry()
+	registry := newTestRegistry()
 	echo := &echoTool{}
-	registry.Register(echo)
+	registry.register(echo)
 
 	prov := &abortingProvider{
 		responses: []*provider.ChatResponse{
@@ -376,7 +392,7 @@ func TestRunConversationStreamAbortKeepsWorkEvidence(t *testing.T) {
 		err: errors.New("stream operation aborted: context deadline exceeded"),
 	}
 
-	runner := newTestRunner(prov, &testAdapter{registry: registry}, registry.ListWithSchemas())
+	runner := newTestRunner(prov, registry, registry.listWithSchemas())
 	out, err := runner.RunConversation(context.Background(), "修 cart 的 Total bug")
 
 	if err == nil {

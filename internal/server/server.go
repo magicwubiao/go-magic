@@ -522,8 +522,8 @@ Your working directory is: %s
 		subagentMgr = subagent.NewManager(
 			subCfg,
 			prov,
-			&subagentRegistryAdapter{registry: registry},
-			newSubagentRunner,
+			registry.SubagentAdapter(),
+			subagent.DefaultAgentFactory,
 		)
 		subagentMgr.Start()
 		registry.RegisterDelegationTools(subagentMgr)
