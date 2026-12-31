@@ -1,5 +1,7 @@
 package tool
 
+import "sync"
+
 // ToolsetDefinition defines a named group of tools
 type ToolsetDefinition struct {
 	Name        string   `json:"name"`
@@ -9,15 +11,26 @@ type ToolsetDefinition struct {
 }
 
 // Toolset registry for managing tool groups
-var ToolsetRegistry = make(map[string]*ToolsetDefinition)
+//
+// 注册表在 init 阶段填充，但 MCP server 的连接/断开会在运行期调用
+// RegisterMCPServerToolset / UnregisterMCPServerToolset，因此所有读写都必须
+// 走 toolsetMu —— 裸 map 并发读写是 runtime 直接 fatal（不可 recover）的。
+var (
+	toolsetMu       sync.RWMutex
+	ToolsetRegistry = make(map[string]*ToolsetDefinition)
+)
 
 // RegisterToolset registers a toolset
 func RegisterToolset(ts *ToolsetDefinition) {
+	toolsetMu.Lock()
+	defer toolsetMu.Unlock()
 	ToolsetRegistry[ts.Name] = ts
 }
 
 // GetToolset returns a toolset by name
 func GetToolset(name string) *ToolsetDefinition {
+	toolsetMu.RLock()
+	defer toolsetMu.RUnlock()
 	return ToolsetRegistry[name]
 }
 
@@ -60,6 +73,8 @@ func ResolveToolset(name string, visited map[string]bool) []string {
 
 // GetToolsetNames returns all registered toolset names
 func GetToolsetNames() []string {
+	toolsetMu.RLock()
+	defer toolsetMu.RUnlock()
 	names := make([]string, 0, len(ToolsetRegistry))
 	for name := range ToolsetRegistry {
 		names = append(names, name)
@@ -67,9 +82,16 @@ func GetToolsetNames() []string {
 	return names
 }
 
-// GetAllToolsets returns all toolsets
+// GetAllToolsets returns a snapshot of all toolsets.
+// 返回副本而不是内部 map：调用方遍历的期间运行期注册（MCP 连接）可能改写它。
 func GetAllToolsets() map[string]*ToolsetDefinition {
-	return ToolsetRegistry
+	toolsetMu.RLock()
+	defer toolsetMu.RUnlock()
+	out := make(map[string]*ToolsetDefinition, len(ToolsetRegistry))
+	for name, ts := range ToolsetRegistry {
+		out[name] = ts
+	}
+	return out
 }
 
 // deduplicate removes duplicate strings from a slice
@@ -219,5 +241,7 @@ func RegisterMCPServerToolset(serverName string, toolNames []string) {
 // UnregisterMCPServerToolset removes an MCP server toolset
 func UnregisterMCPServerToolset(serverName string) {
 	toolsetName := "mcp-" + serverName
+	toolsetMu.Lock()
+	defer toolsetMu.Unlock()
 	delete(ToolsetRegistry, toolsetName)
 }
