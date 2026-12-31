@@ -2063,18 +2063,24 @@ func (a *Agent) trySubTaskDelegation(ctx context.Context, input string) (bool, s
 	return true, result, nil
 }
 
-// RunConversationWithMedia runs a conversation with multimodal input support.
-// If contentParts is provided, it takes priority over plain text input.
+// RunConversationWithMedia runs a conversation with optional multimodal input.
+//
+// contentParts 非空时优先使用（文本 + 图片等），为空时退化为纯文本。它是
+// 非流式对话的唯一实现：RunConversation 只是传 nil 的薄封装。合并前这里
+// 有两份几乎逐行相同的循环体（RunConversation / RunConversationWithMedia），
+// 压缩、引导、轨迹、循环检测、预算、错误分类等关注点只能靠人工同步，已经
+// 多次出现"一条入口有、另一条没有"的事故。
 func (a *Agent) RunConversationWithMedia(ctx context.Context, input string, contentParts []types.ContentPart) (string, error) {
-	// 与 RunConversationStreamWithMedia 一致：回合结束时通知观察者（见 defer
-	// 在该函数中的说明）。非流式路径同样可能被 web chat 的降级分支调用。
+	// 回合收尾钩子，与 RunConversationStreamWithMedia 同语义。
 	defer notifyTurnFinished(ctx)
 	// 回合结束收走本会话已完成/已取消的待办（残留清理，见 sweepFinishedTodos）。
 	defer a.sweepFinishedTodos()
 
 	// If cortex is enabled, use the full cortex integration path.
-	// 与 RunConversation 同样的判定：只判 `!= nil` 会在 cortex.enabled=false 时
-	// 与 RunWithCortex 的回落分支互递归 → fatal stack overflow。
+	// 必须同时判 IsEnabled()：用禁用配置构造出来的 Manager 是个空壳（各子系统为 nil），
+	// 而 RunWithCortex 在 !IsEnabled() 时会回落到 RunConversation —— 只看 `!= nil`
+	// 会让两者无限互递归，最终是**不可 recover 的 fatal stack overflow 直接杀进程**。
+	// 现在两边判定一致（见 cortex_integration.go RunWithCortex 开头），禁用时正常走本地路径。
 	if a.cortexManager != nil && a.cortexManager.IsEnabled() {
 		return a.RunWithCortex(ctx, input)
 	}
@@ -2085,10 +2091,10 @@ func (a *Agent) RunConversationWithMedia(ctx context.Context, input string, cont
 	// Emit agent start event
 	a.Emit(bus.EventKindAgentStart, nil)
 
-	// Skip sub-task delegation when contentParts are present (e.g., multimodal input with images)
-	// This prevents losing the media content when delegating to sub-task executor
+	// Auto sub-task delegation for complex tasks.
+	// 带素材的输入（contentParts 非空）跳过拆分：子任务执行器只接收文本，
+	// 拆出去会把图片/附件丢掉。
 	if len(contentParts) == 0 {
-		// Auto sub-task delegation for complex tasks
 		if delegated, result, err := a.trySubTaskDelegation(ctx, input); delegated {
 			if err != nil {
 				return "", err
@@ -2103,10 +2109,8 @@ Please provide a comprehensive, well-structured final response based on these su
 		}
 	}
 
-	// Build user message - use content parts if available, otherwise fall back to plain text
-	userMsg := provider.Message{
-		Role: "user",
-	}
+	// Build user message - content parts take priority over plain text.
+	userMsg := provider.Message{Role: "user"}
 	if len(contentParts) > 0 {
 		userMsg.ContentParts = contentParts
 	} else {
@@ -2114,6 +2118,18 @@ Please provide a comprehensive, well-structured final response based on these su
 	}
 	userMsg.Timestamp = time.Now()
 	a.history = append(a.history, userMsg)
+
+	// Initialize self-reflection with the goal
+	if a.reflectEnabled {
+		a.initReflector(input)
+	}
+
+	// Initialize and inject trajectory-based learning
+	// 同时考虑 cortexManager 的 TrajectoryStore（统一数据源，避免双实例）
+	if a.trajEnabled && (a.trajStore != nil || (a.cortexManager != nil && a.cortexManager.GetTrajectoryStore() != nil)) {
+		a.initTrajectoryInjector()
+		a.injectTrajectoryInsights(input)
+	}
 
 	// Truncate history to prevent overflow
 	a.truncateHistory()
@@ -2123,21 +2139,24 @@ Please provide a comprehensive, well-structured final response based on these su
 
 	var lastErr error
 	for a.iterationCount = 0; a.iterationCount < a.maxTurns; a.iterationCount++ {
-		// Check if context was cancelled (user pressed /stop)
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		default:
+		// Fast-fail when the caller's context is already finished (deadline or
+		// cancel). Retrying on a dead context only burns turns/budget and ends
+		// with an opaque "context deadline exceeded" — abort immediately.
+		if cerr := ctx.Err(); cerr != nil {
+			return "", fmt.Errorf("conversation aborted after %d turn(s): %w", a.iterationCount, cerr)
 		}
 
-		// Deadline 感知（Hermes-style）：剩余 ctx 寿命不足以再跑一轮完整迭代
-		// （LLM 调用 + 工具执行）时，优雅收尾并落盘 checkpoint，而不是让最后
-		// 一轮死在半路、以 opaque 的 "context deadline exceeded" 告终。
-		// 返回 ErrTurnIncomplete：收尾不是完成，调用方必须能区分。
+		// Deadline 感知：剩余时间不足以再完成一轮完整迭代时优雅收尾 + checkpoint。
+		// 返回 ErrTurnIncomplete，与正常完成区分。
 		if !a.canStartAnotherTurn(ctx) {
 			return a.deadlineStop(input)
 		}
 		a.beginTurnTiming()
+
+		// Consume budget for this iteration
+		if a.budget != nil && !a.budget.Consume() {
+			return "", fmt.Errorf("exceeded iteration budget (%d/%d used)", a.budget.Used(), a.budget.MaxTotal())
+		}
 
 		// Cortex: OnTurnStart - freezes memory snapshot for prefix cache
 		if a.cortexManager != nil {
@@ -2152,19 +2171,27 @@ Please provide a comprehensive, well-structured final response based on these su
 			return "", fmt.Errorf("exceeded token budget (%d)", a.maxTokenBudget)
 		}
 
-		// Emit turn start event
+		// Emit turn start event with progress
 		a.Emit(bus.EventKindTurnStart, map[string]interface{}{
-			"turn": a.iterationCount,
+			"turn":        a.iterationCount,
+			"maxTurns":    a.maxTurns,
+			"budgetUsed":  a.budget.Used(),
+			"budgetTotal": a.budget.MaxTotal(),
 		})
 
-		// 引导注入：与流式循环一致（见 guide.go）。
+		// 引导注入：与 RunConversationWithMedia 的循环一致（见 guide.go）。
+		// 排水必须在 buildLLMMessages 之前，本次 LLM 调用才能看到引导内容；
+		// 迭代 0 时引导并入刚追加的本回合输入（合并策略见 applyGuides）。
 		a.drainGuidesIntoHistory()
 
-		// 上下文压缩：位置与 RunConversation 一致（都在 buildLLMMessages
-		// 之前）。媒体循环此前漏了这一步，而压缩阈值只有 8000 tokens ⇒
-		// 带图会话的历史只增不减：群聊成员每次发言都把整包历史（实测单
-		// 成员会话已到 177KB、含多份内联图片）重新发给模型，回合越跑越
-		// 慢，最后撞满回合上限、一个字都产不出来。
+		// Self-reflection check (every N turns)
+		if a.reflector != nil {
+			if err := a.performReflection(ctx, a.iterationCount); err != nil {
+				log.Warnf("[Agent] Reflection failed: %v", err)
+			}
+		}
+
+		// Check if context compression is needed
 		a.maybeCompressContext()
 
 		// Build LLM request. buildLLMMessages strips <think> reasoning trails
@@ -2218,39 +2245,77 @@ Please provide a comprehensive, well-structured final response based on these su
 			ChatWithTools(ctx context.Context, messages []provider.Message, tools []map[string]interface{}) (*provider.ChatResponse, error)
 		}
 		if oa, ok := a.provider.(openAIlike); ok && len(a.tools) > 0 {
+			log.Infof("[Agent:RunConversationWithMedia] Calling ChatWithTools: provider=%s, messages=%d, tools=%d",
+				a.provider.Name(), len(req.Messages), len(a.tools))
 			resp, err = oa.ChatWithTools(ctx, req.Messages, req.Tools)
 		} else {
+			log.Warnf("[Agent:RunConversation] Falling back to Chat (no tools): provider=%s, hasToolIface=%v, toolsCount=%d",
+				a.provider.Name(), ok, len(a.tools))
 			resp, err = a.provider.Chat(ctx, req.Messages)
 		}
 
 		if err != nil {
 			lastErr = err
-			a.Emit(bus.EventKindError, err.Error())
-			// 已死的 ctx 无从恢复：与 RunConversation 一致，立即以明确的
-			// 原因收场，而不是继续往一个已经过期的上下文里发请求。
+			// A finished context cannot recover: retries and backoff sleeps are
+			// pointless. Abort the turn immediately with a clear cause.
 			if cerr := ctx.Err(); cerr != nil {
+				a.Emit(bus.EventKindError, cerr.Error())
 				return "", fmt.Errorf("conversation aborted after %d turn(s): %w", a.iterationCount+1, cerr)
 			}
-			// 请求"挂住"吃掉的是一次传输超时（默认 180s），而回合预算通常
-			// 只有几分钟：原地重试只会再挂一次，最终整个回合一个字都没有
-			// （bot 侧表现为 turn_timeout，群聊里则该成员白白占用整轮）。
-			// 直接失败，让调用方立即记录原因并推进。
+			// A transport-level timeout (provider HTTP client's 180s cap) must
+			// fail fast instead of re-entering the same stall: a turn budget is
+			// typically only a few minutes, so an instant retry ends with zero
+			// output for the whole turn (see TestMediaTurnStopsRetryingAfterProviderTimeout).
 			if llmRequestTimedOut(err) {
+				lastErr = err
+				a.Emit(bus.EventKindError, err.Error())
 				return "", fmt.Errorf("provider request timed out after %d turn(s): %w", a.iterationCount+1, err)
 			}
+			// Use error classifier for intelligent retry
+			var classified *retry.ClassifiedError
+			if a.errorClassifier != nil {
+				// Provider errors wrap the real HTTP status in the message
+				// text (e.g. "stream API returned status 402: ..."). Parse it
+				// so the classifier's status-code switchboard fires for
+				// 401/402/429 instead of falling back to FailoverUnknown.
+				status := retry.ExtractStatusCode(err.Error())
+				classified = a.errorClassifier.Classify(err, status, a.provider.Name(), "")
+				strategy := retry.GetRecoveryStrategy(classified, 1)
+				// Permanent errors must not be re-fed through the loop.
+				// strategy.Abort covers the per-reason table; the explicit
+				// classified.Retryable check is the belt-and-suspenders so a
+				// classifier table oversight (e.g. a new Retryable=false
+				// reason without Abort=true) can never silently burn turns
+				// until the repeated-failure detector escalates.
+				if strategy.Abort || (classified != nil && !classified.Retryable) {
+					if isMessagesFormatError(err) {
+						log.Warnf("[Agent] permanent message-format rejection: %s", messageShapeSummary(req.Messages))
+					}
+					return "", fmt.Errorf("non-retryable error: %w (messages shape: %s)", err, messageShapeSummary(req.Messages))
+				}
+				if strategy.Delay > 0 {
+					time.Sleep(strategy.Delay)
+				}
+			}
+			// Repeated-failure escalation: halt with a structured diagnostic
+			// instead of silently retrying until the turn cap (Hermes #22112).
+			if a.failureDetector != nil {
+				if esc := a.failureDetector.Record(classified, "", err.Error()); esc != nil {
+					a.Emit(bus.EventKindError, esc.Error())
+					return "", esc
+				}
+			}
+			a.Emit(bus.EventKindError, err.Error())
 			continue
 		}
 
 		// Track token usage from the response
-		if resp.Usage != nil {
-			a.inputTokens += resp.Usage.PromptTokens
-			a.outputTokens += resp.Usage.CompletionTokens
-		}
+		a.trackUsage(resp)
 
-		// Call AfterLLM hooks. Non-streaming path: wrap any
-		// ReasoningContent in <think> tags so the UI displays it the
-		// same way as the streaming path.
+		// Call AfterLLM hooks
 		llmResp := &hooks.LLMHookResponse{
+			// 非流式路径同样把 reasoning_content 包进 <think>，与流式路径
+			// 一致：否则 UI 看不到思考过程，落库历史也与流式不同。
 			Content:   wrapLLMReasoning(resp.ReasoningContent, resp.Content),
 			ToolCalls: resp.ToolCalls,
 		}
@@ -2271,53 +2336,53 @@ Please provide a comprehensive, well-structured final response based on these su
 				Content:   content,
 				Timestamp: time.Now(),
 			})
-			// 待办对账（见 nudgeTodoReconciliation）：本回合动过 todo 且仍有
-			// 未完成项时，先提醒一次再收尾。
+			// 待办对账（见 nudgeTodoReconciliation）：先提醒一次再收尾。
 			if a.nudgeTodoReconciliation() {
 				continue
 			}
 			a.Emit(bus.EventKindTurnEnd, nil)
 			a.Emit(bus.EventKindAgentEnd, nil)
 
-			return content, nil
+			a.endCortexTurn()
+
+			return redact.RedactIfEnabled(llmResp.Content, a.secretRedaction), nil
 		}
 
-		// Has tool calls - execute them
-		toolResults, err := a.executeToolsWithHooks(ctx, resp.ToolCalls)
-		if err != nil {
-			lastErr = err
-			continue
-		}
+		// 空名工具调用（provider 解析丢字段 / 模型吐坏响应）必须**先**记账：
+		// 下面会把它们从待执行列表里过滤掉，但过滤不能连循环检测一起过滤。
+		// 此前这条入口在 provider 持续吐空名调用时会静默返回空回答
+		// （resp.Content 通常也是空的），既没有 error、也没有日志痕迹，
+		// 更不会触发任何阈值判定 —— 与另三条入口的行为不一致。
+		a.recordToolCallsForLoop(resp.ToolCalls)
+		loopDetected, loopReason := a.detectToolLoop()
 
-		// Add assistant message and tool results to history
-		// assistant 消息同样受 maxMsgLen 约束：无上限的思考/长文本
-		// 会随每轮请求整包重发，是上下文雪球的主要来源之一。
-		a.history = append(a.history, provider.Message{
-			Role:      "assistant",
-			Content:   utils.TruncateDetailed(llmResp.Content, a.maxMsgLen),
-			ToolCalls: resp.ToolCalls,
-			Timestamp: time.Now(),
-		})
-
-		for _, result := range toolResults {
-			var resultContent string
-			if result.Err != nil {
-				resultContent = utils.ErrTruncateDetailed(fmt.Sprintf("Error: %v", result.Err), result.Name+"_error", a.maxMsgLen)
+		// Tool call loop detection - track tool calls more precisely
+		// First, filter out empty tool calls and ensure all have IDs
+		validToolCalls := make([]types.ToolCall, 0, len(resp.ToolCalls))
+		for _, tc := range resp.ToolCalls {
+			name := tc.GetToolName()
+			if name != "" {
+				// Generate ID if empty
+				if tc.ID == "" {
+					tc.ID = fmt.Sprintf("call_%d", time.Now().UnixNano()%100000000)
+				}
+				validToolCalls = append(validToolCalls, tc)
 			} else {
-				resultContent = utils.TruncateDetailed(result.Content, a.maxMsgLen)
+				log.Debugf("[TOOL] skipping empty tool call in response (ID: %s)", tc.ID)
 			}
-			a.history = append(a.history, provider.Message{
-				Role:       "tool",
-				Content:    resultContent,
-				Timestamp:  time.Now(),
-				ToolCallID: result.ID,
-			})
 		}
-		a.endTurnTiming()
+
+		// 响应里带着工具调用、但全都是坏的时候**不能**按"没有工具调用"收尾：
+		// 此前这里直接 `return resp.Content`，而这类响应的 Content 通常也是空的
+		// ⇒ 用户收到一个空回复、日志上没有任何痕迹。原样交给
+		// executeToolsWithHooks，由它落一条"空工具调用"的错误结果进历史
+		// （模型下一轮能看见），循环阈值负责兜底收口。
+		if len(validToolCalls) > 0 {
+			resp.ToolCalls = validToolCalls
+		}
 
 		// 工具循环判定走共用实现（四条入口同一套阈值，见 detectToolLoop）。
-		a.recordToolCallsForLoop(resp.ToolCalls)
-		if loopDetected, loopReason := a.detectToolLoop(); loopDetected {
+		if loopDetected {
 			log.Warnf("[Agent] tool call loop detected: %s (turn %d)", loopReason, a.iterationCount)
 			// 先给模型一次换方法的机会；仅在纠正无效（同回合再次触发）时才收口。
 			if a.tryLoopNudge(loopReason) {
@@ -2330,8 +2395,140 @@ Please provide a comprehensive, well-structured final response based on these su
 			a.Emit(bus.EventKindTurnEnd, nil)
 			a.Emit(bus.EventKindAgentEnd, nil)
 			a.endCortexTurn()
+			// 收口前先告诉用户为什么停下（而不是静默收尾当成功）。
 			return redact.RedactIfEnabled(loopStopNotice(loopReason)+summaryText, a.secretRedaction), nil
 		}
+
+		// Execute tools and add results to history
+		toolResults, execErr := a.executeToolsWithHooks(ctx, resp.ToolCalls)
+		if execErr != nil {
+			lastErr = execErr
+			a.Emit(bus.EventKindToolError, execErr.Error())
+			// Continue to add messages - toolResults may contain partial results
+		}
+
+		// Record tool calls for self-reflection analysis
+		if a.reflector != nil {
+			for _, tc := range resp.ToolCalls {
+				toolName := tc.GetToolName()
+				result, ok := toolResults[tc.ID]
+				success := ok && result.Err == nil
+				duration := time.Duration(0)
+				if ok {
+					duration = result.Execution
+				}
+				a.reflector.RecordToolCall(toolName, success, duration)
+			}
+		}
+
+		// Add assistant message with tool_calls
+		// 同样应用 maxMsgLen 截断（防止思考文本无上限膨胀）
+		a.history = append(a.history, provider.Message{
+			Role:      "assistant",
+			Content:   utils.TruncateDetailed(llmResp.Content, a.maxMsgLen),
+			ToolCalls: resp.ToolCalls,
+			Timestamp: time.Now(),
+		})
+
+		// Add tool results - ensure every tool_call has a corresponding tool message
+		for _, tc := range resp.ToolCalls {
+			tcID := tc.ID
+			if tcID == "" {
+				tcID = "call_unknown"
+			}
+
+			var toolErr error
+			var resultContent string
+			if result, ok := toolResults[tcID]; ok {
+				if result.Err != nil {
+					resultContent = utils.ErrTruncateDetailed(fmt.Sprintf("Error: %v", result.Err), result.Name+"_error", a.maxMsgLen)
+					toolErr = result.Err
+				} else {
+					resultContent = utils.TruncateDetailed(result.Content, a.maxMsgLen)
+				}
+			} else {
+				// No result found for this tool call
+				if execErr != nil {
+					resultContent = utils.TruncateDetailed(fmt.Sprintf("Error: %v", execErr), a.maxMsgLen)
+					toolErr = execErr
+				} else {
+					resultContent = "Error: No result returned for tool call"
+				}
+			}
+
+			a.history = append(a.history, provider.Message{
+				Role:       "tool",
+				Content:    resultContent,
+				ToolCallID: tcID,
+				Timestamp:  time.Now(),
+			})
+
+			// Smart recovery: provide guidance for failed tools
+			if a.smartRecovery != nil && toolErr != nil {
+				toolName := tc.GetToolName()
+				errInfo := a.smartRecovery.AnalyzeToolError(toolName, toolErr, nil)
+				if errInfo != nil {
+					a.smartRecovery.RecordFailure(toolName, errInfo)
+					recoveryPrompt := a.smartRecovery.GetRecoveryPrompt(errInfo)
+					if recoveryPrompt != "" {
+						a.history = append(a.history, provider.Message{
+							Role:    "user",
+							Content: recoveryPrompt,
+						})
+					}
+
+					// Record blocker for reflection — but only for non-transient
+					// failures. Transient failures (timeouts, rate limits, 5xx)
+					// reflect environment conditions, not a flawed approach, and
+					// must not be encoded as permanent lessons (Hermes #6051).
+					// Tool-level error strings can also wrap the real HTTP status
+					// (e.g. downstream provider 400/401/402/429 embedded by the
+					// tool adapter). Extract so classification lands on the
+					// deterministic status-code switch instead of failing back
+					// to FailoverUnknown → Retryable=true.
+					status := retry.ExtractStatusCode(toolErr.Error())
+					classified := a.errorClassifier.Classify(toolErr, status, a.provider.Name(), "")
+					// Permanent / non-retryable tool errors must not be replayed
+					// by the outer loop. strategy.Abort covers our explicit
+					// classifier table; the classified.Retryable check is the
+					// belt-and-suspenders so future Retryable=false reasons
+					// never silently burn turns until the escalation detector
+					// fires with "reason=unknown" (which is the exact symptom
+					// this fix series addresses).
+					strategy := retry.GetRecoveryStrategy(classified, 1)
+					if strategy.Abort || (classified != nil && !classified.Retryable) {
+						a.Emit(bus.EventKindToolError, toolErr.Error())
+						return "", fmt.Errorf("non-retryable tool error: %w", toolErr)
+					}
+					if strategy.Delay > 0 {
+						time.Sleep(strategy.Delay)
+					}
+					if a.reflector != nil && !classified.IsTransient() {
+						a.reflector.RecordBlocker(fmt.Sprintf("%s: %s", toolName, errInfo.RootCause))
+					}
+
+					// Repeated-failure escalation for tools: halt with a structured
+					// diagnostic instead of looping on the same failing tool call.
+					if a.failureDetector != nil {
+						if esc := a.failureDetector.Record(classified, toolName, errInfo.ErrorMessage); esc != nil {
+							a.Emit(bus.EventKindToolError, esc.Error())
+							return "", esc
+						}
+					}
+				}
+			} else if a.smartRecovery != nil && toolErr == nil {
+				a.smartRecovery.RecordSuccess(tc.GetToolName())
+				// A successful call resets this tool's failure streak so a later
+				// unrelated failure does not unfairly trigger escalation.
+				if a.failureDetector != nil {
+					a.failureDetector.ResetTool(tc.GetToolName())
+				}
+			}
+		}
+		a.endTurnTiming()
+
+		// Truncate history to prevent overflow
+		a.truncateHistory()
 	}
 
 	// Try to get a summary from the LLM before giving up
@@ -2597,473 +2794,11 @@ func (a *Agent) maybeCompressBeforeTruncate() bool {
 	return a.CompressNow()
 }
 
-// RunConversation runs a conversation with automatic tool execution
+// RunConversation runs a conversation with automatic tool execution.
+// 非流式薄封装：统一走 RunConversationWithMedia（contentParts=nil），
+// 不再保留第二份循环体。
 func (a *Agent) RunConversation(ctx context.Context, input string) (string, error) {
-	// 回合收尾钩子，与 RunConversationStreamWithMedia 同语义。
-	defer notifyTurnFinished(ctx)
-	// 回合结束收走本会话已完成/已取消的待办（残留清理，见 sweepFinishedTodos）。
-	defer a.sweepFinishedTodos()
-
-	// If cortex is enabled, use the full cortex integration path.
-	// 必须同时判 IsEnabled()：用禁用配置构造出来的 Manager 是个空壳（各子系统为 nil），
-	// 而 RunWithCortex 在 !IsEnabled() 时会回落到 RunConversation —— 只看 `!= nil`
-	// 会让两者无限互递归，最终是**不可 recover 的 fatal stack overflow 直接杀进程**。
-	// 现在两边判定一致（见 cortex_integration.go RunWithCortex 开头），禁用时正常走本地路径。
-	if a.cortexManager != nil && a.cortexManager.IsEnabled() {
-		return a.RunWithCortex(ctx, input)
-	}
-
-	// 回合开始：清零循环检测计数（跨回合累积会把后续正常轮次整轮误判成死循环）。
-	a.resetToolLoopCounters()
-
-	// Emit agent start event
-	a.Emit(bus.EventKindAgentStart, nil)
-
-	// Auto sub-task delegation for complex tasks
-	if delegated, result, err := a.trySubTaskDelegation(ctx, input); delegated {
-		if err != nil {
-			return "", err
-		}
-		// Synthesis prompt to summarize sub-task results
-		return a.RunConversation(ctx,
-			fmt.Sprintf(`I have completed the sub-tasks for the task. The sub-tasks execution results are:
-
-%s
-
-Please provide a comprehensive, well-structured final response based on these sub-task results.`, result))
-	}
-
-	// Truncate input
-	a.history = append(a.history, provider.Message{
-		Role:      "user",
-		Content:   utils.TruncateDetailed(input, a.maxMsgLen),
-		Timestamp: time.Now(),
-	})
-
-	// Initialize self-reflection with the goal
-	if a.reflectEnabled {
-		a.initReflector(input)
-	}
-
-	// Initialize and inject trajectory-based learning
-	// 同时考虑 cortexManager 的 TrajectoryStore（统一数据源，避免双实例）
-	if a.trajEnabled && (a.trajStore != nil || (a.cortexManager != nil && a.cortexManager.GetTrajectoryStore() != nil)) {
-		a.initTrajectoryInjector()
-		a.injectTrajectoryInsights(input)
-	}
-
-	// Truncate history to prevent overflow
-	a.truncateHistory()
-
-	// P0-1: 新用户输入进入时召回动态记忆（turn 内稳定，出站时注入）
-	a.prepareDynamicMemory(input)
-
-	var lastErr error
-	for a.iterationCount = 0; a.iterationCount < a.maxTurns; a.iterationCount++ {
-		// Fast-fail when the caller's context is already finished (deadline or
-		// cancel). Retrying on a dead context only burns turns/budget and ends
-		// with an opaque "context deadline exceeded" — abort immediately.
-		if cerr := ctx.Err(); cerr != nil {
-			return "", fmt.Errorf("conversation aborted after %d turn(s): %w", a.iterationCount, cerr)
-		}
-
-		// Deadline 感知：剩余时间不足以再完成一轮完整迭代时优雅收尾 + checkpoint。
-		// 返回 ErrTurnIncomplete，与正常完成区分。
-		if !a.canStartAnotherTurn(ctx) {
-			return a.deadlineStop(input)
-		}
-		a.beginTurnTiming()
-
-		// Consume budget for this iteration
-		if a.budget != nil && !a.budget.Consume() {
-			return "", fmt.Errorf("exceeded iteration budget (%d/%d used)", a.budget.Used(), a.budget.MaxTotal())
-		}
-
-		// Cortex: OnTurnStart - freezes memory snapshot for prefix cache
-		if a.cortexManager != nil {
-			a.cortexManager.OnTurnStart()
-		}
-
-		// Check steering limits
-		if a.iterationCount >= a.maxIterations {
-			return "", fmt.Errorf("exceeded maximum iterations (%d)", a.maxIterations)
-		}
-		if a.maxTokenBudget > 0 && a.tokenUsage >= a.maxTokenBudget {
-			return "", fmt.Errorf("exceeded token budget (%d)", a.maxTokenBudget)
-		}
-
-		// Emit turn start event with progress
-		a.Emit(bus.EventKindTurnStart, map[string]interface{}{
-			"turn":        a.iterationCount,
-			"maxTurns":    a.maxTurns,
-			"budgetUsed":  a.budget.Used(),
-			"budgetTotal": a.budget.MaxTotal(),
-		})
-
-		// 引导注入：与 RunConversationWithMedia 的循环一致（见 guide.go）。
-		// 排水必须在 buildLLMMessages 之前，本次 LLM 调用才能看到引导内容；
-		// 迭代 0 时引导并入刚追加的本回合输入（合并策略见 applyGuides）。
-		a.drainGuidesIntoHistory()
-
-		// Self-reflection check (every N turns)
-		if a.reflector != nil {
-			if err := a.performReflection(ctx, a.iterationCount); err != nil {
-				log.Warnf("[Agent] Reflection failed: %v", err)
-			}
-		}
-
-		// Check if context compression is needed
-		a.maybeCompressContext()
-
-		// Build LLM request. buildLLMMessages strips <think> reasoning trails
-		// from the outbound copy — see stripThinkContent for why.
-		req := &hooks.LLMHookRequest{
-			Provider: a.provider.Name(),
-			Model:    "",
-			Messages: a.buildLLMMessages(),
-			Tools:    a.tools,
-		}
-
-		// Call BeforeLLM hooks
-		req, decision, err := a.hooks.BeforeLLM(ctx, req)
-		if err != nil {
-			return "", fmt.Errorf("hook error: %w", err)
-		}
-		if decision.Action == hooks.HookActionStop {
-			return "", fmt.Errorf("hook stopped: %s", decision.Reason)
-		}
-		if decision.Action == hooks.HookActionReject {
-			return "", fmt.Errorf("hook rejected: %s", decision.Reason)
-		}
-
-		// Defensive: enforce message alternation before sending to the
-		// provider. Providers reject malformed histories (two assistants in a
-		// row, a tool message without a preceding assistant tool_call) with
-		// opaque 400 errors. Sanitizing here turns those into a clean,
-		// best-effort repair so the loop self-corrects instead of burning a
-		// retry (Hermes-style pre-provider validation).
-		if violations := ValidateMessageAlternation(req.Messages); len(violations) > 0 {
-			sample := make([]string, 0, 3)
-			for i, v := range violations {
-				if i >= 3 {
-					break
-				}
-				sample = append(sample, fmt.Sprintf("#%d(%s):%s", v.Index, v.Role, v.Reason))
-			}
-			log.Warnf("[Agent] sanitizing %d message-alternation violation(s) before LLM call (sample: %s)",
-				len(violations), strings.Join(sample, " | "))
-			before := len(req.Messages)
-			req.Messages = SanitizeMessageHistory(req.Messages)
-			after := len(req.Messages)
-			if after < before {
-				log.Debugf("[Agent] message-alternation repair dropped %d message(s) (%d -> %d)", before-after, before, after)
-			}
-		}
-
-		// Use ChatWithTools for OpenAI provider if tools are available
-		var resp *provider.ChatResponse
-		type openAIlike interface {
-			ChatWithTools(ctx context.Context, messages []provider.Message, tools []map[string]interface{}) (*provider.ChatResponse, error)
-		}
-		if oa, ok := a.provider.(openAIlike); ok && len(a.tools) > 0 {
-			log.Infof("[Agent:RunConversationWithMedia] Calling ChatWithTools: provider=%s, messages=%d, tools=%d",
-				a.provider.Name(), len(req.Messages), len(a.tools))
-			resp, err = oa.ChatWithTools(ctx, req.Messages, req.Tools)
-		} else {
-			log.Warnf("[Agent:RunConversation] Falling back to Chat (no tools): provider=%s, hasToolIface=%v, toolsCount=%d",
-				a.provider.Name(), ok, len(a.tools))
-			resp, err = a.provider.Chat(ctx, req.Messages)
-		}
-
-		if err != nil {
-			lastErr = err
-			// A finished context cannot recover: retries and backoff sleeps are
-			// pointless. Abort the turn immediately with a clear cause.
-			if cerr := ctx.Err(); cerr != nil {
-				a.Emit(bus.EventKindError, cerr.Error())
-				return "", fmt.Errorf("conversation aborted after %d turn(s): %w", a.iterationCount+1, cerr)
-			}
-			// Use error classifier for intelligent retry
-			var classified *retry.ClassifiedError
-			if a.errorClassifier != nil {
-				// Provider errors wrap the real HTTP status in the message
-				// text (e.g. "stream API returned status 402: ..."). Parse it
-				// so the classifier's status-code switchboard fires for
-				// 401/402/429 instead of falling back to FailoverUnknown.
-				status := retry.ExtractStatusCode(err.Error())
-				classified = a.errorClassifier.Classify(err, status, a.provider.Name(), "")
-				strategy := retry.GetRecoveryStrategy(classified, 1)
-				// Permanent errors must not be re-fed through the loop.
-				// strategy.Abort covers the per-reason table; the explicit
-				// classified.Retryable check is the belt-and-suspenders so a
-				// classifier table oversight (e.g. a new Retryable=false
-				// reason without Abort=true) can never silently burn turns
-				// until the repeated-failure detector escalates.
-				if strategy.Abort || (classified != nil && !classified.Retryable) {
-					if isMessagesFormatError(err) {
-						log.Warnf("[Agent] permanent message-format rejection: %s", messageShapeSummary(req.Messages))
-					}
-					return "", fmt.Errorf("non-retryable error: %w (messages shape: %s)", err, messageShapeSummary(req.Messages))
-				}
-				if strategy.Delay > 0 {
-					time.Sleep(strategy.Delay)
-				}
-			}
-			// Repeated-failure escalation: halt with a structured diagnostic
-			// instead of silently retrying until the turn cap (Hermes #22112).
-			if a.failureDetector != nil {
-				if esc := a.failureDetector.Record(classified, "", err.Error()); esc != nil {
-					a.Emit(bus.EventKindError, esc.Error())
-					return "", esc
-				}
-			}
-			a.Emit(bus.EventKindError, err.Error())
-			continue
-		}
-
-		// Track token usage from the response
-		a.trackUsage(resp)
-
-		// Call AfterLLM hooks
-		llmResp := &hooks.LLMHookResponse{
-			Content:   resp.Content,
-			ToolCalls: resp.ToolCalls,
-		}
-		llmResp, decision, err = a.hooks.AfterLLM(ctx, llmResp)
-		if err != nil {
-			return "", fmt.Errorf("hook error: %w", err)
-		}
-		// Emit LLM response event
-		a.Emit(bus.EventKindLLMResponse, map[string]interface{}{
-			"content": llmResp.Content,
-		})
-
-		// No tool calls - return the response
-		if len(resp.ToolCalls) == 0 {
-			content := utils.TruncateDetailed(llmResp.Content, a.maxMsgLen)
-			a.history = append(a.history, provider.Message{
-				Role:      "assistant",
-				Content:   content,
-				Timestamp: time.Now(),
-			})
-			// 待办对账（见 nudgeTodoReconciliation）：先提醒一次再收尾。
-			if a.nudgeTodoReconciliation() {
-				continue
-			}
-			a.Emit(bus.EventKindTurnEnd, nil)
-			a.Emit(bus.EventKindAgentEnd, nil)
-
-			a.endCortexTurn()
-
-			return redact.RedactIfEnabled(resp.Content, a.secretRedaction), nil
-		}
-
-		// 空名工具调用（provider 解析丢字段 / 模型吐坏响应）必须**先**记账：
-		// 下面会把它们从待执行列表里过滤掉，但过滤不能连循环检测一起过滤。
-		// 此前这条入口在 provider 持续吐空名调用时会静默返回空回答
-		// （resp.Content 通常也是空的），既没有 error、也没有日志痕迹，
-		// 更不会触发任何阈值判定 —— 与另三条入口的行为不一致。
-		a.recordToolCallsForLoop(resp.ToolCalls)
-		loopDetected, loopReason := a.detectToolLoop()
-
-		// Tool call loop detection - track tool calls more precisely
-		// First, filter out empty tool calls and ensure all have IDs
-		validToolCalls := make([]types.ToolCall, 0, len(resp.ToolCalls))
-		for _, tc := range resp.ToolCalls {
-			name := tc.GetToolName()
-			if name != "" {
-				// Generate ID if empty
-				if tc.ID == "" {
-					tc.ID = fmt.Sprintf("call_%d", time.Now().UnixNano()%100000000)
-				}
-				validToolCalls = append(validToolCalls, tc)
-			} else {
-				log.Debugf("[TOOL] skipping empty tool call in response (ID: %s)", tc.ID)
-			}
-		}
-
-		// 响应里带着工具调用、但全都是坏的时候**不能**按"没有工具调用"收尾：
-		// 此前这里直接 `return resp.Content`，而这类响应的 Content 通常也是空的
-		// ⇒ 用户收到一个空回复、日志上没有任何痕迹。原样交给
-		// executeToolsWithHooks，由它落一条"空工具调用"的错误结果进历史
-		// （模型下一轮能看见），循环阈值负责兜底收口。
-		if len(validToolCalls) > 0 {
-			resp.ToolCalls = validToolCalls
-		}
-
-		// 工具循环判定走共用实现（四条入口同一套阈值，见 detectToolLoop）。
-		if loopDetected {
-			log.Warnf("[Agent] tool call loop detected: %s (turn %d)", loopReason, a.iterationCount)
-			// 先给模型一次换方法的机会；仅在纠正无效（同回合再次触发）时才收口。
-			if a.tryLoopNudge(loopReason) {
-				continue
-			}
-			summaryText, finalErr := a.concludeAfterToolLoop(ctx, resp.Content)
-			if finalErr != nil {
-				return "", fmt.Errorf("exceeded maximum iterations (%d): tool call loop detected", a.maxIterations)
-			}
-			a.Emit(bus.EventKindTurnEnd, nil)
-			a.Emit(bus.EventKindAgentEnd, nil)
-			a.endCortexTurn()
-			// 收口前先告诉用户为什么停下（而不是静默收尾当成功）。
-			return redact.RedactIfEnabled(loopStopNotice(loopReason)+summaryText, a.secretRedaction), nil
-		}
-
-		// Execute tools and add results to history
-		toolResults, execErr := a.executeToolsWithHooks(ctx, resp.ToolCalls)
-		if execErr != nil {
-			lastErr = execErr
-			a.Emit(bus.EventKindToolError, execErr.Error())
-			// Continue to add messages - toolResults may contain partial results
-		}
-
-		// Record tool calls for self-reflection analysis
-		if a.reflector != nil {
-			for _, tc := range resp.ToolCalls {
-				toolName := tc.GetToolName()
-				result, ok := toolResults[tc.ID]
-				success := ok && result.Err == nil
-				duration := time.Duration(0)
-				if ok {
-					duration = result.Execution
-				}
-				a.reflector.RecordToolCall(toolName, success, duration)
-			}
-		}
-
-		// Add assistant message with tool_calls
-		// 同样应用 maxMsgLen 截断（防止思考文本无上限膨胀）
-		a.history = append(a.history, provider.Message{
-			Role:      "assistant",
-			Content:   utils.TruncateDetailed(llmResp.Content, a.maxMsgLen),
-			ToolCalls: resp.ToolCalls,
-			Timestamp: time.Now(),
-		})
-
-		// Add tool results - ensure every tool_call has a corresponding tool message
-		for _, tc := range resp.ToolCalls {
-			tcID := tc.ID
-			if tcID == "" {
-				tcID = "call_unknown"
-			}
-
-			var toolErr error
-			var resultContent string
-			if result, ok := toolResults[tcID]; ok {
-				if result.Err != nil {
-					resultContent = utils.ErrTruncateDetailed(fmt.Sprintf("Error: %v", result.Err), result.Name+"_error", a.maxMsgLen)
-					toolErr = result.Err
-				} else {
-					resultContent = utils.TruncateDetailed(result.Content, a.maxMsgLen)
-				}
-			} else {
-				// No result found for this tool call
-				if execErr != nil {
-					resultContent = utils.TruncateDetailed(fmt.Sprintf("Error: %v", execErr), a.maxMsgLen)
-					toolErr = execErr
-				} else {
-					resultContent = "Error: No result returned for tool call"
-				}
-			}
-
-			a.history = append(a.history, provider.Message{
-				Role:       "tool",
-				Content:    resultContent,
-				ToolCallID: tcID,
-				Timestamp:  time.Now(),
-			})
-
-			// Smart recovery: provide guidance for failed tools
-			if a.smartRecovery != nil && toolErr != nil {
-				toolName := tc.GetToolName()
-				errInfo := a.smartRecovery.AnalyzeToolError(toolName, toolErr, nil)
-				if errInfo != nil {
-					a.smartRecovery.RecordFailure(toolName, errInfo)
-					recoveryPrompt := a.smartRecovery.GetRecoveryPrompt(errInfo)
-					if recoveryPrompt != "" {
-						a.history = append(a.history, provider.Message{
-							Role:    "user",
-							Content: recoveryPrompt,
-						})
-					}
-
-					// Record blocker for reflection — but only for non-transient
-					// failures. Transient failures (timeouts, rate limits, 5xx)
-					// reflect environment conditions, not a flawed approach, and
-					// must not be encoded as permanent lessons (Hermes #6051).
-					// Tool-level error strings can also wrap the real HTTP status
-					// (e.g. downstream provider 400/401/402/429 embedded by the
-					// tool adapter). Extract so classification lands on the
-					// deterministic status-code switch instead of failing back
-					// to FailoverUnknown → Retryable=true.
-					status := retry.ExtractStatusCode(toolErr.Error())
-					classified := a.errorClassifier.Classify(toolErr, status, a.provider.Name(), "")
-					// Permanent / non-retryable tool errors must not be replayed
-					// by the outer loop. strategy.Abort covers our explicit
-					// classifier table; the classified.Retryable check is the
-					// belt-and-suspenders so future Retryable=false reasons
-					// never silently burn turns until the escalation detector
-					// fires with "reason=unknown" (which is the exact symptom
-					// this fix series addresses).
-					strategy := retry.GetRecoveryStrategy(classified, 1)
-					if strategy.Abort || (classified != nil && !classified.Retryable) {
-						a.Emit(bus.EventKindToolError, toolErr.Error())
-						return "", fmt.Errorf("non-retryable tool error: %w", toolErr)
-					}
-					if strategy.Delay > 0 {
-						time.Sleep(strategy.Delay)
-					}
-					if a.reflector != nil && !classified.IsTransient() {
-						a.reflector.RecordBlocker(fmt.Sprintf("%s: %s", toolName, errInfo.RootCause))
-					}
-
-					// Repeated-failure escalation for tools: halt with a structured
-					// diagnostic instead of looping on the same failing tool call.
-					if a.failureDetector != nil {
-						if esc := a.failureDetector.Record(classified, toolName, errInfo.ErrorMessage); esc != nil {
-							a.Emit(bus.EventKindToolError, esc.Error())
-							return "", esc
-						}
-					}
-				}
-			} else if a.smartRecovery != nil && toolErr == nil {
-				a.smartRecovery.RecordSuccess(tc.GetToolName())
-				// A successful call resets this tool's failure streak so a later
-				// unrelated failure does not unfairly trigger escalation.
-				if a.failureDetector != nil {
-					a.failureDetector.ResetTool(tc.GetToolName())
-				}
-			}
-		}
-		a.endTurnTiming()
-
-		// Truncate history to prevent overflow
-		a.truncateHistory()
-	}
-
-	// Try to get a summary from the LLM before giving up
-	a.history = append(a.history, provider.Message{
-		Role:      "user",
-		Content:   "You have reached the maximum number of turns. Please provide a brief summary of what you accomplished and what remains incomplete. Do NOT call any more tools.",
-		Timestamp: time.Now(),
-	})
-	if ctx.Err() == nil {
-		if finalResp, finalErr := a.provider.Chat(ctx, a.buildLLMMessages()); finalErr == nil {
-			turnSummary := wrapLLMReasoning(finalResp.ReasoningContent, finalResp.Content)
-			if turnSummary != "" {
-				a.history = append(a.history, provider.Message{
-					Role:      "assistant",
-					Content:   utils.TruncateDetailed(turnSummary, a.maxMsgLen),
-					Timestamp: time.Now(),
-				})
-				return redact.RedactIfEnabled(turnSummary, a.secretRedaction), nil
-			}
-		}
-	}
-	if lastErr != nil {
-		return "", lastErr
-	}
-	return "", a.maxTurnsExhaustedError()
+	return a.RunConversationWithMedia(ctx, input, nil)
 }
 
 // StreamHandler is called for each streaming chunk
