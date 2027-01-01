@@ -3,8 +3,11 @@ package subagent
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/magicwubiao/go-magic/internal/provider"
 )
 
 // 回归：executeTask 曾硬用 config.Timeout（默认 120s），无视 delegate_task
@@ -90,6 +93,47 @@ func TestSubAgentRunKeepsPartialOutputOnError(t *testing.T) {
 	}
 	if output != "partial progress" {
 		t.Fatalf("partial output lost on error: got %q", output)
+	}
+}
+
+// 回归：服务端热更新/切换供应商会重建 s.provider，子代理必须用新实例。
+// 旧实现把启动期 provider 永久捕获在 Manager 里，主对话换了新 key 后，
+// delegate_task 的子代理仍拿旧 key 请求，turn 0 立刻 insufficient_balance。
+type namedStubProvider struct{ name string }
+
+func (p *namedStubProvider) Chat(context.Context, []provider.Message) (*provider.ChatResponse, error) {
+	return &provider.ChatResponse{Content: "ok"}, nil
+}
+func (p *namedStubProvider) Name() string { return p.name }
+
+type emptyStubRegistry struct{}
+
+func (r *emptyStubRegistry) List() []string           { return nil }
+func (r *emptyStubRegistry) Get(string) (Tool, error) { return nil, fmt.Errorf("no tool") }
+
+func TestSetProviderPropagatesToSubagents(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	factory := func(p provider.Provider, _ ToolRegistry, _ []map[string]interface{}, _ string) AgentRunner {
+		mu.Lock()
+		seen = append(seen, p.Name())
+		mu.Unlock()
+		return &partialRunner{errText: "unused"}
+	}
+
+	m := NewManager(nil, &namedStubProvider{"startup"}, &emptyStubRegistry{}, factory)
+	defer m.cancel()
+
+	if _, err := m.createSubAgent(&Task{ID: "t1"}, nil); err != nil {
+		t.Fatalf("createSubAgent(before): %v", err)
+	}
+	m.SetProvider(&namedStubProvider{"live"})
+	if _, err := m.createSubAgent(&Task{ID: "t2"}, nil); err != nil {
+		t.Fatalf("createSubAgent(after): %v", err)
+	}
+
+	if len(seen) != 2 || seen[0] != "startup" || seen[1] != "live" {
+		t.Fatalf("factory providers = %v, want [startup live]", seen)
 	}
 }
 

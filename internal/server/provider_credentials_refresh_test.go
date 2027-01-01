@@ -5,8 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/magicwubiao/go-magic/internal/provider"
+	"github.com/magicwubiao/go-magic/internal/subagent"
+	"github.com/magicwubiao/go-magic/internal/tool"
 	appconfig "github.com/magicwubiao/go-magic/pkg/config"
 	"github.com/magicwubiao/go-magic/pkg/types"
 )
@@ -103,4 +108,134 @@ func TestProviderUpdateIgnoresMaskedKey(t *testing.T) {
 
 func pingMessages() []types.Message {
 	return []types.Message{{Role: "user", Content: "ping"}}
+}
+
+// providerCaptureRunner 只记录工厂拿到的 provider，不真的发请求。
+type providerCaptureRunner struct{}
+
+func (r *providerCaptureRunner) RunConversation(context.Context, string) (string, error) {
+	return "done", nil
+}
+
+func newCaptureSubagentManager(prov provider.Provider, seen *[]string, mu *sync.Mutex) *subagent.Manager {
+	factory := func(p provider.Provider, _ subagent.ToolRegistry, _ []map[string]interface{}, _ string) subagent.AgentRunner {
+		mu.Lock()
+		*seen = append(*seen, p.Name())
+		mu.Unlock()
+		return &providerCaptureRunner{}
+	}
+	return subagent.NewManager(nil, prov, tool.NewRegistry().SubagentAdapter(), factory)
+}
+
+func runOneSubagentTask(t *testing.T, m *subagent.Manager) {
+	t.Helper()
+	m.Start()
+	defer m.Stop()
+	id, err := m.SpawnTask("probe", "go", nil)
+	if err != nil {
+		t.Fatalf("SpawnTask: %v", err)
+	}
+	if _, err := m.WaitForResult(id, 3*time.Second); err != nil {
+		t.Fatalf("WaitForResult: %v", err)
+	}
+}
+
+// 回归：同类型配置热更新（改 key / 模型 / 外部改 config.json）不能换掉
+// s.provider 实例 —— subagent.Manager、cortex(GEPA) 等后台消费者都持有
+// 启动期实例，换指针后它们会继续用旧 key，表现为 delegate_task 的 turn 0
+// 立刻 insufficient_balance，而重启进程自愈。
+func TestInstallProviderKeepsInstanceForSameTypeReload(t *testing.T) {
+	var auth string
+	var body map[string]interface{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"choices": []map[string]interface{}{{"message": map[string]string{"role": "assistant", "content": "pong"}}},
+		})
+	}))
+	defer ts.Close()
+
+	cfg := &appconfig.Config{
+		Provider: "custom", Model: "test-model",
+		Providers: map[string]appconfig.ProviderConfig{
+			"custom": {APIKey: "sk-old", BaseURL: ts.URL, Models: []string{"test-model"}},
+		},
+	}
+	s := &Server{cfg: cfg}
+	s.provider = createProvider(cfg)
+	startup := s.provider
+
+	var seen []string
+	var mu sync.Mutex
+	s.subagentMgr = newCaptureSubagentManager(startup, &seen, &mu)
+
+	fresh := *cfg
+	fresh.Providers = map[string]appconfig.ProviderConfig{
+		"custom": {
+			APIKey: "sk-new", BaseURL: ts.URL, Models: []string{"test-model"},
+			ExtraParams: map[string]interface{}{"include_reasoning": true},
+		},
+	}
+	s.installProvider(&fresh)
+
+	if s.provider != startup {
+		t.Fatal("same-type reload replaced s.provider; background consumers still hold the old instance")
+	}
+	if _, err := s.provider.Chat(context.Background(), pingMessages()); err != nil {
+		t.Fatalf("live provider Chat after reload: %v", err)
+	}
+	if auth != "Bearer sk-new" {
+		t.Fatalf("in-place credentials not applied, auth = %q", auth)
+	}
+	if body["include_reasoning"] != true {
+		t.Fatalf("in-place extra_params not applied, body = %v", body)
+	}
+
+	runOneSubagentTask(t, s.subagentMgr)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "custom" {
+		t.Fatalf("subagent factory providers = %v, want [custom]", seen)
+	}
+}
+
+// 回归：provider 类型真的变了才重建，并必须把新实例同步给 subagent.Manager。
+func TestInstallProviderSyncsSubagentOnProviderSwitch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer ts.Close()
+
+	cfg := &appconfig.Config{
+		Provider: "custom", Model: "test-model",
+		Providers: map[string]appconfig.ProviderConfig{
+			"custom": {APIKey: "sk-old", BaseURL: ts.URL, Models: []string{"test-model"}},
+		},
+	}
+	s := &Server{cfg: cfg}
+	s.provider = createProvider(cfg)
+	startup := s.provider
+
+	var seen []string
+	var mu sync.Mutex
+	s.subagentMgr = newCaptureSubagentManager(startup, &seen, &mu)
+
+	fresh := &appconfig.Config{
+		Provider: "deepseek", Model: "deepseek-flash",
+		Providers: map[string]appconfig.ProviderConfig{
+			"deepseek": {APIKey: "sk-new", BaseURL: ts.URL, Models: []string{"deepseek-flash"}},
+		},
+	}
+	s.installProvider(fresh)
+
+	if s.provider == startup || s.provider == nil || s.provider.Name() != "deepseek" {
+		t.Fatal("provider switch did not install the new provider")
+	}
+
+	runOneSubagentTask(t, s.subagentMgr)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "deepseek" {
+		t.Fatalf("subagent factory providers = %v, want [deepseek] (stale startup instance)", seen)
+	}
 }

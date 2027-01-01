@@ -454,7 +454,7 @@ func (s *Server) syncConfigFromDisk() {
 	s.acquireServerMu("")
 	s.setCfg(fresh)
 	if fresh.Provider != "" {
-		s.provider = createProvider(fresh)
+		s.installProvider(fresh)
 		s.refreshConvertConfig()
 	}
 	s.releaseServerMu()
@@ -620,7 +620,7 @@ func (s *Server) handleConfigRawPut(w http.ResponseWriter, r *http.Request, conf
 	if err == nil {
 		s.acquireServerMu("")
 		s.setCfg(newCfg)
-		s.provider = createProvider(newCfg)
+		s.installProvider(newCfg)
 		// 原始编辑器可以直接改 tools.enabled/disabled：同步重建暴露过滤，
 		// 否则要等重启（下一次 setCfg 之外的路径不会带上它）。
 		if s.toolReg != nil {
@@ -923,7 +923,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		// 拿 cfgMu）和 agentsMu —— 此刻 cfgMu 还握在 g 手上，必须在
 		// 释放之后再做。Release 幂等。
 		if needsProviderReload {
-			s.provider = createProvider(cfg)
+			s.installProvider(cfg)
 		}
 		needsClearAgents := needsProviderReload
 		g.Release()

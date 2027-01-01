@@ -142,6 +142,22 @@ var reservedRequestKeys = map[string]bool{
 //
 // 与缓存相关：对支持显式缓存的网关（如 one-api/new-api 类代理）可透传
 // 其约定的缓存开关；对 zhipu 等隐式缓存提供商无需设置任何参数。
+// SetExtraParams 整体替换透传参数（配置热更新用）。
+// SetExtraParam 只能逐项追加，无法删除用户已从 extra_params 里删掉的键；
+// 运行期就地更新 provider 时若只追加，旧参数会永久残留。
+func (p *OpenAICompatibleProvider) SetExtraParams(params map[string]interface{}) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cp := make(map[string]interface{}, len(params))
+	for k, v := range params {
+		if reservedRequestKeys[k] {
+			continue
+		}
+		cp[k] = v
+	}
+	p.extraParams = cp
+}
+
 func (p *OpenAICompatibleProvider) SetExtraParam(key string, value interface{}) {
 	if reservedRequestKeys[key] {
 		log.Warnf("[OpenAICompatible] refusing to override reserved request key %q via SetExtraParam", key)

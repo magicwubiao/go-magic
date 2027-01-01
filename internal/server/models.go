@@ -105,8 +105,8 @@ func (s *Server) handleModelSet(w http.ResponseWriter, r *http.Request) {
 		}
 		// Save config
 		_ = s.persistConfig(true)
-		// Recreate provider
-		s.provider = createProvider(cfg)
+		// Recreate provider（同类型时 installProvider 会就地更新凭据/模型）
+		s.installProvider(cfg)
 		s.unlockCfgForWrite()
 		// Install the conversion/vision policy on the fresh instance: without
 		// it the new provider runs with a nil ConvertCfg and every image is
@@ -172,7 +172,7 @@ func (s *Server) rebuildLiveProviderNow() {
 	if cfg == nil {
 		return
 	}
-	s.provider = createProvider(cfg)
+	s.installProvider(cfg)
 	s.refreshConvertConfig()
 	s.clearAgents()
 }

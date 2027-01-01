@@ -43,6 +43,22 @@ func ApplyCredentials(p Provider, apiKey, baseURL string) bool {
 	return false
 }
 
+// ApplyExtraParams 把最新 extra_params 覆盖到运行中的 provider 实例上。
+// installProvider 在「同类型、就地更新」路径里除了改 key/base_url/model，
+// 也必须同步这一项，否则热更新后的透传参数永远是启动期那份。
+func ApplyExtraParams(p Provider, params map[string]interface{}) bool {
+	if p == nil {
+		return false
+	}
+	if setter, ok := p.(interface {
+		SetExtraParams(map[string]interface{})
+	}); ok {
+		setter.SetExtraParams(params)
+		return true
+	}
+	return false
+}
+
 // applyToBaseProvider 更新 BaseProvider 上的凭据并清零熔断计数。
 //
 // 熔断清零是必须的：无效 key 连续失败会把熔断器打到 open（RecordFailure ≥5 次），

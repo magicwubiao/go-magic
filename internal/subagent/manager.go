@@ -186,6 +186,23 @@ func NewManager(cfg *Config, prov provider.Provider, registry ToolRegistry, fact
 	}
 }
 
+// SetProvider 替换子代理后续任务使用的 LLM provider（线程安全）。
+//
+// 为什么需要：Manager 在 NewManager 时捕获 provider 实例，之后每个子任务
+// 都在 createSubAgent 里用 m.provider 造 Runner。服务端在运行期会因为
+// 切换供应商 / 配置热更新而重建 s.provider，若不同步到这里，子代理会
+// 一直用启动期的旧实例（旧 API key / 旧 base_url / 旧 model）发请求。
+// 典型表现：主对话正常，delegate_task 的子代理却在 turn 0 立刻返回
+// insufficient_balance，且重启进程后自愈。
+//
+// 只在 createSubAgent 里读 m.provider，而它持 m.mu，所以这里同样在 m.mu
+// 下写，避免并发任务读到半新半旧的状态。
+func (m *Manager) SetProvider(prov provider.Provider) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.provider = prov
+}
+
 // Start starts the subagent manager
 func (m *Manager) Start() {
 	m.wg.Add(1)

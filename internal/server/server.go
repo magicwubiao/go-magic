@@ -1070,6 +1070,52 @@ func createProvider(cfg *appconfig.Config) provider.Provider {
 	return prov
 }
 
+// installProvider 是运行期所有「配置变了要跟上 provider」路径的唯一入口。
+//
+// 背景（delegate_task 子代理 turn 0 立刻 insufficient_balance）：
+// 启动期那个 provider 实例被同时注入了 subagent.Manager 与 cortex.Manager
+// （GEPA 进化、记忆抽取等后台 goroutine 都持有它）。运行期切供应商、改
+// key、外部改 config.json 触发 syncConfigFromDisk 时，旧代码一律
+// `s.provider = createProvider(cfg)` 换指针，只有主对话 agent 用的是
+// s.provider（且缓存 agent 会被清掉），后台消费者仍拿着启动期旧实例——
+// 旧 key 继续发请求，约 100ms 就被上游余额检查拒绝；重启进程才自愈。
+//
+// 因此：同一 provider 类型下（改 key / base_url / 模型 / 外部改盘）优先
+// 就地更新现有实例，所有持有它的后台消费者自动跟上；只有 provider 类型
+// 真的变了才重建，并显式把新实例同步给 subagent.Manager。
+//
+// 注意：本函数刻意不调用 refreshConvertConfig —— config.go 的部分调用点
+// 还握着 cfgMu，而 refreshConvertConfig 会经 cfgSnapshot 再拿 cfgMu
+// （不可重入）。转换/视觉策略仍由各调用方在释放锁之后自行刷新。
+func (s *Server) installProvider(cfg *appconfig.Config) {
+	if cfg == nil || cfg.Provider == "" {
+		return
+	}
+
+	if s.provider != nil && s.provider.Name() == cfg.Provider {
+		if provCfg, ok := cfg.Providers[cfg.Provider]; ok {
+			provider.ApplyCredentials(s.provider, provCfg.APIKey, provCfg.BaseURL)
+			provider.ApplyExtraParams(s.provider, provCfg.ExtraParams)
+			if model := provCfg.GetCurrentModel(); model != "" {
+				if modeler, ok := provider.GetModeler(s.provider); ok {
+					_ = modeler.SetModel(model)
+				}
+			}
+		}
+		if s.subagentMgr != nil {
+			s.subagentMgr.SetProvider(s.provider)
+		}
+		return
+	}
+
+	// provider 类型变化：重建并同步给子代理（cortex 的 GEPA 仍持有启动期
+	// 实例，属于遗留项，见日志中的 [GEPA] 告警）。
+	s.provider = createProvider(cfg)
+	if s.subagentMgr != nil {
+		s.subagentMgr.SetProvider(s.provider)
+	}
+}
+
 // buildConvertConfig derives the file-conversion / vision policy from the
 // CURRENT config and the CURRENT model.
 //
